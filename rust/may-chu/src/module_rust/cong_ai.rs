@@ -61,6 +61,12 @@ impl CongNha {
         crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, |_| Ok(()), Some(them))).await
     }
 
+    /// Lượt xét một chữ: chỉ kèm `temperature` 0, không đòi JSON object.
+    pub(super) async fn hoi_ai_xet(&self, module: &str, model: &str, tin: Value) -> Result<TraLoiAi, String> {
+        let them = json!({"temperature": 0});
+        crate::rieng_tu::chi_trong_nha::trong_pham_vi_luot(self.hoi_ai_dat_trong(module, model, tin, |_| Ok(()), Some(them))).await
+    }
+
     async fn hoi_ai_dat_trong(&self, module: &str, model: &str, tin: Value, dat: fn(&str) -> Result<(), &'static str>, them: Option<Value>) -> Result<TraLoiAi, String> {
         let ai = DanhTinh { loai: LoaiNguoiGoi::QuanTri, id: format!("module:{module}"), pham_vi: Vec::new() };
         let thu = if model.is_empty() {
@@ -107,6 +113,10 @@ impl CongNha {
         let tho = axum::body::to_bytes(r.into_body(), self.0.cau_hinh.phan_hoi_toi_da_bytes()).await.map_err(|_| "phản hồi quá dài")?;
         let v: Value = serde_json::from_slice(&tho).unwrap_or(Value::Null);
         if ma != StatusCode::OK {
+            // Nguồn từ chối trường kèm theo: hỏi lại đúng một lần không kèm, giữ nguyên mọi thứ còn lại.
+            if ma == StatusCode::BAD_REQUEST && them.is_some() {
+                return Box::pin(self.mot_luot(ai, model, tin, &None)).await;
+            }
             return Err(v["error"]["message"].as_str().map_or_else(|| format!("lỗi HTTP {}", ma.as_u16()), |m| sach(m, 300)));
         }
         let c = &v["choices"][0];

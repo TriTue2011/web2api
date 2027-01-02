@@ -53,12 +53,19 @@ fn ngau_nhien(s: &str) -> bool {
     dem(u8::is_ascii_digit) >= 3 && dem(u8::is_ascii_uppercase) >= 3 && dem(u8::is_ascii_lowercase) >= 3
 }
 
+/// «Pin: 4%» là mức pin, không phải mã PIN: tỷ lệ phần trăm rồi hết, hoặc tới dấu câu hay `\n` của JSON.
+fn la_phan_tram(s: &str) -> bool {
+    s.split_once('%').is_some_and(|(so, sau)| {
+        so.len() <= 6 && so.replace(',', ".").parse::<f64>().is_ok() && !sau.trim_start_matches("\\n").contains(char::is_alphanumeric)
+    })
+}
+
 /// Loại của một chỗ khớp, sau khi kiểm bằng phép kiểm riêng của loại đó.
 fn xac_nhan(loai: &'static str, s: &str) -> Option<&'static str> {
     let so: Vec<u8> = s.bytes().filter(u8::is_ascii_digit).collect();
     let dung = match loai {
         // `password: string` trong mã nguồn không phải mật khẩu.
-        "MAT_KHAU" => !s.starts_with("[[") && !s.starts_with("http") && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_punctuation()),
+        "MAT_KHAU" => !la_phan_tram(s) && !s.starts_with("[[") && !s.starts_with("http") && s.bytes().any(|b| b.is_ascii_digit() || b.is_ascii_punctuation()),
         "IP" => s.split('.').count() == 4 && s.split('.').all(|p| p.parse::<u8>().is_ok()),
         "KHOA" => ngau_nhien(s),
         "SO" => {
@@ -1148,6 +1155,15 @@ mod tests {
         let m = than["messages"].as_array().expect("tin").last().expect("lời gọi");
         let s = m["tool_calls"][0]["function"]["arguments"].as_str().expect("đối số");
         (b, serde_json::from_str(s).expect("JSON"), than["tools"][0]["function"]["parameters"].clone())
+    }
+
+    #[test]
+    fn muc_pin_phan_tram_khong_phai_ma_pin() {
+        for c in ["Cảm biến cửa sau Pin: 4%\\n- Cảm biến rò nước Pin: 13%", "Pin: 100%.", "pin = 7,5%"] {
+            assert_eq!(che(c).1, c);
+        }
+        assert_eq!(che("pin: 2468").1, "pin: [[MAT_KHAU_1]]");
+        assert_eq!(che("mật khẩu là 12%Meo").1, "mật khẩu là [[MAT_KHAU_1]]");
     }
 
     #[test]

@@ -31,9 +31,10 @@ use crate::xac_thuc_web::{can_quan_tri, ghi_nhat_ky};
 const TEN_TEP: &str = "thong_bao.json";
 const NOI_NHAN_TOI_DA: usize = 20;
 pub(crate) const NGUOI_LA: &str = "nguoi_la";
+pub(crate) const HET_HAN_QUYEN: &str = "het_han_quyen";
 /// Các chuyện chính lõi báo. Tin của module không nằm ở đây: mã của nó là mã module.
-const SU_KIEN_LOI: [(&str, &str); 3] =
-    [(NGUOI_LA, "Người lạ nhắn tin cho bot"), ("tai_khoan", "Tài khoản AI bị nhà cung cấp cấm"), ("can_nguoi", "Đăng nhập cần người làm nốt")];
+const SU_KIEN_LOI: [(&str, &str); 4] =
+    [(NGUOI_LA, "Người lạ nhắn tin cho bot"), ("tai_khoan", "Tài khoản AI bị nhà cung cấp cấm"), ("can_nguoi", "Đăng nhập cần người làm nốt"), (HET_HAN_QUYEN, "Quyền người nhắn qua kênh hết hạn")];
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Noi {

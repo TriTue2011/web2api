@@ -434,6 +434,19 @@ async fn khoa_khach_va_tat_goi_mang() {
 }
 
 #[tokio::test]
+async fn may_tinh_qua_api_va_khong_phu_thuoc_tim_duong() {
+    let tam = Tam::tao(&["tien-ich-doi-song"]);
+    let st = tam.trang_thai();
+    let (ma, v) = qt(&st, "POST", "/api/modules/tien-ich-doi-song/cai", json!({"cau_hinh": {"bat_tim_duong": "0"}})).await;
+    assert_eq!(ma, 200, "{v}");
+    // Xác nhận được tức mục có trong danh sách dù phần chỉ đường đang tắt.
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/tienich.may_tinh/xac-nhan", json!({})).await.0, 200);
+    let (ma, v) = lam(&st, "may_tinh", "tra_no", json!({"so_no": 20000000, "lai_phan_tram_nam": 30, "tra_moi_thang": 2000000})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["so_thang"].as_i64(), Some(12), "{v}");
+}
+
+#[tokio::test]
 async fn gui_mot_phan_bao_dung_so_da_gui_va_con_cho() {
     let tam = Tam::tao(&["tien-ich-doi-song"]);
     let (st, _) = chuan_bi(&tam).await;

@@ -1,7 +1,7 @@
 // Tab Tài liệu: hỏi trong các tệp đã chọn, tệp lưu trên máy này.
 import { h, bieuTuong, popup, hoi, trong, baoLoi, toast } from '../bo-phan.js';
 import { taoChonModel } from './chon-model.js';
-import { dsModel, nhanModel, chat, kho, MODEL_NHA, docTepBase64, taiBlob, dinhDangNgay } from './chung.js';
+import { dsModel, nhanModel, chat, kho, laAiNha, docTepBase64, taiBlob, dinhDangNgay } from './chung.js';
 
 const TRAN_TEP = 20 * 1024 * 1024;
 const KHOA_LOC = 'tro-ly/tai-lieu';
@@ -281,7 +281,7 @@ export function ve(cho, nguCanh) {
         await kiemTraTepCu();
         if (ph !== phien || tinHieu.aborted) return;
       }
-      if (modelGui !== MODEL_NHA && (luotCu || daHoiGuiDi !== quyenGui)) {
+      if (!laAiNha(modelGui) && (luotCu || daHoiGuiDi !== quyenGui)) {
         const ten = nhanModel(modelChat.find((m) => m.id === modelGui) || modelGui);
         const dongY = await hoi({
           ten: 'Gửi tệp đi',
@@ -309,7 +309,7 @@ export function ve(cho, nguCanh) {
       }
       await chat({
         model: modelGui, muc: mucGui || undefined, signal: tinHieu,
-        tin: [{ role: 'user', content: noiDung, riengTu: modelGui === MODEL_NHA }],
+        tin: [{ role: 'user', content: noiDung, riengTu: laAiNha(modelGui) }],
         chu: (phan) => {
           if (ph !== phien) return;
           tong += phan;
