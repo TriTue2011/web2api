@@ -473,7 +473,7 @@ pub(super) fn den_han(kho: &Kho, bay_gio: i64, ban: &mut HashSet<String>, con_qu
         }
         let x = xet_moc(&tu_ma(&h.lap), h.gio_hen(), &tu_ma_truoc(&h.truoc), h.luc_toi, bay_gio);
         let mut lam = None;
-        let tin = if h.viec.is_empty() {
+        let tin = if h.viec.is_empty() && h.hoi.is_empty() {
             tin_nhac(&h, &x, bay_gio)
         } else {
             let tre = bay_gio - x.qua.unwrap_or(h.luc_toi);
@@ -629,31 +629,7 @@ impl TroLy {
                 Some(self.nguoi(module, ma_nguoi, &vai).is_some_and(|ng| ng.khoa == nguoi))
             };
             let bay_gio = unix_now_secs();
-            // Hẹn tra tới giờ đi đường việc hẹn: nhận lịch và ghi tin kết quả như việc điều khiển, không gửi lời nhắc suông.
-            let mut viec: Vec<Chay> = Vec::new();
-            if let Ok(ds) = self.kho.hen_den(bay_gio) {
-                for h in ds.into_iter().filter(|h| !h.hoi.is_empty()) {
-                    if ban.contains(&h.nguoi) || quyen(&h.module, &h.ma_nguoi, &h.nguoi).is_none() {
-                        continue;
-                    }
-                    let ke = ke_tiep(&tu_ma(&h.lap), h.gio_hen(), bay_gio).map(|g| (g, g));
-                    let tin = super::kho::Tin { chu: String::new(), gio: 0, han: bay_gio + TRE_BO, lam: true };
-                    match self.kho.nhan_hen(&h, ke, &[tin], bay_gio) {
-                        Ok(Some(id)) => {
-                            ban.insert(h.nguoi.clone());
-                            let tre = if bay_gio > h.gio_hen() + TRE_BAO {
-                                format!("\n(Trễ {} phút)", (bay_gio - h.gio_hen()) / 60)
-                            } else {
-                                String::new()
-                            };
-                            viec.push(Chay::Lam(h, id, tre));
-                        }
-                        Ok(None) => {}
-                        Err(e) => tracing::warn!(loi = %e, "tro-ly: không nhận được hẹn tra tới hạn"),
-                    }
-                }
-            }
-            viec.extend(den_han(&self.kho, bay_gio, &mut ban, |h| quyen(&h.module, &h.ma_nguoi, &h.nguoi)).into_iter().map(|(h, id, tre)| Chay::Lam(h, id, tre)));
+            let mut viec: Vec<Chay> = den_han(&self.kho, bay_gio, &mut ban, |h| quyen(&h.module, &h.ma_nguoi, &h.nguoi)).into_iter().map(|(h, id, tre)| Chay::Lam(h, id, tre)).collect();
             viec.extend(luot_giao(&self.kho, bay_gio, &mut ban, |g| quyen(&g.module, &g.ma_nguoi, &g.nguoi)).into_iter().map(Chay::Gui));
             for v in viec {
                 dang.push(self.chay_hen(nha, v));
@@ -707,9 +683,6 @@ fn doc_viec(h: &Hen) -> Option<ViecRo> {
 impl TroLy {
     /// Hẹn tra tới giờ: một lượt trả lời bình thường với câu đã lưu, chỉ đọc, không ghi vào trí nhớ như lời người dùng.
     async fn tra_hen(&self, nha: &CongNha, h: &Hen) -> String {
-        if unix_now_secs() > h.gio_hen() + TRE_BO_VIEC {
-            return format!("⏰ Chưa tra được «{}»: đã trễ quá lâu", h.hoi);
-        }
         let Some(vai) = doc_vai_lai(h.gio_hen() + TRE_BO_VIEC, self.nhip_hen, || vai_hen(nha, &h.module, &h.ma_nguoi)).await else {
             return format!("⏰ Chưa tra được «{}»: không đọc được sổ kênh vào", h.hoi);
         };
@@ -719,22 +692,19 @@ impl TroLy {
         if ng.vai == super::Vai::ChiXem {
             return format!("⏰ Chưa tra được «{}»: người chỉ được xem không tra theo hẹn", h.hoi);
         }
-        let muc = self.cac_muc(nha, &ng).await;
-        let mut ghi = serde_json::json!({});
-        let mut tep = Vec::new();
-        let (chu, _) = self.hoi_ai(nha, &ng, &h.hoi, muc, &mut ghi, false, None, None, &mut tep, true).await;
-        let hong = ghi["loi"].as_str().map(str::to_string).or_else(|| {
-            (ghi["loai_tin"].as_str() == Some("hong")
-                || chu.trim().is_empty()
-                || chu.starts_with("Em chưa")
-                || chu.starts_with("Em thử mấy cách")
-                || chu.starts_with("AI trả lời lâu quá"))
-            .then(|| if chu.trim().is_empty() { "không có câu trả lời".to_string() } else { chu.trim().to_string() })
-        });
-        match hong {
-            Some(ly_do) => format!("⏰ Chưa tra được «{}»: {ly_do}", h.hoi),
-            None => format!("⏰ {}\n{}", h.hoi, chu.trim()),
+        // Tới giờ dựng lại hồ sơ từ người và cài đặt lúc này, không dùng hồ sơ của lượt đặt hẹn.
+        let (chu, ghi) = super::HO_SO_LUOT.scope(self.ho_so_luot(&ng), async {
+            let muc = self.cac_muc(nha, &ng).await;
+            let mut ghi = serde_json::json!({});
+            let mut tep = Vec::new();
+            let (chu, _) = self.hoi_ai(nha, &ng, &h.hoi, muc, &mut ghi, false, None, None, &mut tep, true).await;
+            (chu, ghi)
+        }).await;
+        let chu = chu.trim();
+        if chu.is_empty() || !ghi["loi"].is_null() || ghi["loai_tin"] == "hong" {
+            return format!("⏰ Chưa tra được «{}»: {}", h.hoi, if chu.is_empty() { "không có câu trả lời" } else { chu });
         }
+        format!("⏰ {}\n{chu}", h.hoi)
     }
 
     /// Việc hẹn giờ: làm qua `lam()` như một lượt nhắn — vai dựng lại từ sổ ngay lúc này, việc nguy hiểm vẫn vào hàng duyệt.
@@ -750,7 +720,7 @@ impl TroLy {
             return format!("⏰ Chưa làm được việc hẹn «{}»: người đặt không còn quyền", h.noi_dung);
         };
         let (_, ngoai) = self.nhan(nha, &ro).await;
-        match self.lam(nha, &ng, &ro, &format!("(việc hẹn giờ) {}", h.noi_dung)).await {
+        match super::HO_SO_LUOT.scope(self.ho_so_luot(&ng), self.lam(nha, &ng, &ro, &format!("(việc hẹn giờ) {}", h.noi_dung))).await {
             Kq::Xong(kq, None) => format!("⏰ Đã làm theo hẹn: {}{}", h.noi_dung, ket_qua_ngoai(&kq, ngoai)),
             Kq::Xong(_, Some(DocLai::VonThe)) => format!("⏰ Đã làm theo hẹn: {} (vốn đã như vậy)", h.noi_dung),
             Kq::Xong(_, Some(DocLai::NhuCu(cu))) => format!("⏰ Đã gửi lệnh theo hẹn «{}» nhưng đọc lại thì vẫn là «{}»", h.noi_dung, ta_trang_thai(&cu, 80)),

@@ -95,6 +95,7 @@ fn ten_day_du(k: &str) -> &str {
         "stat_t" => "state_topic",
         "sup_clrm" => "supported_color_modes",
         "t" => "topic",
+        "uniq_id" => "unique_id",
         "temp_unit" => "temperature_unit",
         "unit_of_meas" => "unit_of_measurement",
         "val_tpl" => "value_template",
@@ -182,6 +183,8 @@ struct ThucThe {
     lenh: Vec<Lenh>,
     mau_quat: Option<String>,
     giu: bool,
+    /// Mã vật lý để lõi gộp mục trùng ở nguồn khác.
+    ma_vat_ly: Option<String>,
 }
 
 /// Loại không bao giờ cho điều khiển ở đây.
@@ -307,6 +310,7 @@ fn doc_thuc_the(loai: &str, d: &Bang, ma: &str) -> Option<ThucThe> {
         lenh,
         mau_quat: if loai == "fan" { chu(d, "command_template") } else { None },
         giu: d.get("retain") == Some(&json!(true)),
+        ma_vat_ly: chu(d, "unique_id").filter(|m| !m.is_empty()).map(|m| format!("mqtt:{loai}:{m}")),
     })
 }
 
@@ -977,8 +981,14 @@ impl NguonThucThe for Mqtt {
                         }
                     }
                     let ten = if d.ten == d.ten_tb { d.ten.clone() } else { format!("{} — {}", d.ten_tb, d.ten) };
-                    json!({"id": d.id, "ten": ten, "loai": d.loai, "tinh_nang": tinh_nang, "rui_ro_mac_dinh": rui_ro, "thuoc_tinh": thuoc_tinh,
-                        "dung_ngay": super::home_assistant::do_thuong(&d.loai)})
+                    let mut muc = json!({"id": d.id, "ten": ten, "loai": d.loai, "tinh_nang": tinh_nang, "rui_ro_mac_dinh": rui_ro, "thuoc_tinh": thuoc_tinh,
+                        "dung_ngay": super::home_assistant::do_thuong(&d.loai)});
+                    if let Nguon::Khai(t) = &d.nguon
+                        && let Some(ma) = &t.ma_vat_ly
+                    {
+                        muc["ma_vat_ly"] = json!(ma);
+                    }
+                    muc
                 })
                 .collect())
         })
@@ -1026,6 +1036,16 @@ mod tests {
             assert!(doc_ban_khai("homeassistant/sensor/a/config", hong.as_bytes()).is_empty());
         }
         assert!(doc_ban_khai("homeassistant/config", b"{}").is_empty());
+    }
+
+    #[test]
+    fn ma_vat_ly_tu_unique_id_va_uniq_id() {
+        for khai_ma in [json!({"name": "Ổ", "stat_t": "a/st", "unique_id": "abc"}), json!({"name": "Ổ", "stat_t": "a/st", "uniq_id": "abc"})] {
+            let ds = khai("homeassistant/switch/a/config", khai_ma);
+            assert_eq!(ds[0].1.ma_vat_ly.as_deref(), Some("mqtt:switch:abc"));
+        }
+        let ds = khai("homeassistant/switch/a/config", json!({"name": "Ổ", "stat_t": "a/st"}));
+        assert_eq!(ds[0].1.ma_vat_ly, None);
     }
 
     #[test]

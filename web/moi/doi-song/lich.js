@@ -1,7 +1,7 @@
 // Tab Lịch và nhắc việc: một tuần trên màn chính, popup cả tháng, nhắc hẹn.
 import { h, bieuTuong, popup, hoi, trong, baoLoi, toast } from '../bo-phan.js';
 import {
-  napDoiSong, coHanh, tim, timDu, goi, baoLoiNho, homNay, congNgay, dauTuan,
+  napDoiSong, coHanh, thamSoTran, tim, timDu, goi, baoLoiNho, homNay, congNgay, dauTuan,
   thangCua, themThang, ngayTrongThang, thuNgan, thuChu, ngayChu, ngayNgan,
   thangChu, maCuaLuc, gioChu, lucDayDu, mauTheoMa, menuBaCham, nutBaCham,
 } from './chung.js';
@@ -38,6 +38,11 @@ export async function ve(cho, nguCanh) {
   const amTheoNgay = new Map();
   const thangAmDaNap = new Set();
   const thangAmDangNap = new Map();
+  const dangXong = new Set();
+  let cauDangGui = '';
+  let khoangDaTai = null;
+  let dangTaiKhoang = false;
+  let luotTaiKhoang = 0;
 
   const mucSuKien = () => suKien.map((s) => ({
     loai: 'su-kien', id: s.id || `${s.tieu_de}-${s.bat_dau}`, ten: s.tieu_de || 'Sự kiện',
@@ -58,8 +63,9 @@ export async function ve(cho, nguCanh) {
   const mucTrongNgay = (ma) => tatCaMuc().filter((m) => m.ma === ma);
 
   async function napAm(thang) {
-    if (!nguonAm || thangAmDaNap.has(thang)) return false;
+    // Đang tải thì chờ đúng yêu cầu đó, dù tháng đã được đánh dấu đã nạp.
     if (thangAmDangNap.has(thang)) return thangAmDangNap.get(thang);
+    if (!nguonAm || thangAmDaNap.has(thang)) return false;
     thangAmDaNap.add(thang);
     const [nam, th] = thang.split('-').map(Number);
     const viec = (async () => {
@@ -114,46 +120,82 @@ export async function ve(cho, nguCanh) {
     }
   }
 
-  async function napDuLieu() {
+  async function napDuLieu(tuCan, denCan) {
+    const luot = ++luotTaiKhoang;
+    const tu = [khoangDaTai?.tu, tuCan, congNgay(homNay(), -62)]
+      .filter(Boolean).sort()[0];
+    const den = [khoangDaTai?.den, denCan, congNgay(homNay(), 93)]
+      .filter(Boolean).sort().at(-1);
+    khoangDaTai = { tu, den };
+    dangTaiKhoang = true;
     const viec = [];
     if (nguonSuKien) {
-      viec.push(goi(nguonSuKien, 'su_kien_sap_toi', { so_ngay: 31, toi_da: 30 }, conSong)
+      const tran = (ten) => thamSoTran(nguonSuKien, 'su_kien_sap_toi', ten);
+      const canNgay = Math.max(31,
+        Math.ceil((Date.parse(den) - Date.parse(homNay())) / 86400000));
+      viec.push(goi(nguonSuKien, 'su_kien_sap_toi', {
+        so_ngay: Math.min(canNgay, tran('so_ngay')),
+        toi_da: Math.min(200, tran('toi_da')),
+      }, conSong)
         .then((j) => {
+          if (luot !== luotTaiKhoang) return;
           suKien = Array.isArray(j?.ket_qua?.su_kien) ? j.ket_qua.su_kien : [];
           loiSuKien = null;
         })
-        .catch((e) => { if (!e || e.code !== 'da-huy') loiSuKien = e; }));
+        .catch((e) => {
+          if (luot === luotTaiKhoang && (!e || e.code !== 'da-huy')) loiSuKien = e;
+        }));
     }
     if (nguonNhac) {
-      viec.push(goi(nguonNhac, 'xem', {
-        tu: congNgay(homNay(), -62), den: congNgay(homNay(), 93),
-      }, conSong)
-        .then((j) => { nhac = Array.isArray(j?.nhac) ? j.nhac : []; loiNhac = null; })
-        .catch((e) => { if (!e || e.code !== 'da-huy') loiNhac = e; }));
+      viec.push(goi(nguonNhac, 'xem', { tu, den }, conSong)
+        .then((j) => {
+          if (luot !== luotTaiKhoang) return;
+          nhac = Array.isArray(j?.nhac) ? j.nhac : []; loiNhac = null;
+        })
+        .catch((e) => {
+          if (luot === luotTaiKhoang && (!e || e.code !== 'da-huy')) loiNhac = e;
+        }));
     }
-    await Promise.all(viec);
+    try {
+      await Promise.all(viec);
+    } finally {
+      if (luot === luotTaiKhoang) dangTaiKhoang = false;
+    }
   }
+  const canTaiKhoang = (tu, den) => !khoangDaTai
+    || tu < khoangDaTai.tu || den > khoangDaTai.den;
 
   async function kiemModelNha() {
     try {
       const { j } = await K.goi('v1/models');
       const ds = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : [];
-      coModelNha = ds.some((m) => (typeof m === 'string' ? m : m?.id) === 'tro-ly/nha');
+      coModelNha = ds.some((m) => m?.trong_nha === true || (typeof m === 'string' ? m : m?.id) === 'tro-ly/nha');
     } catch { coModelNha = false; }
   }
 
   function hangMuc(m, gon) {
+    // Cùng một nhắc hiện ở hai chỗ thì khoá mọi nút cùng mã tới khi tải lại.
+    const khoaNutCungMa = (khoa) => {
+      for (const nut of cho.querySelectorAll('.ds-o-xong')) {
+        if (nut.dataset.xongId === String(m.id)) nut.disabled = khoa;
+      }
+    };
     const nutXong = m.loai === 'nhac' ? h('button', {
       class: `ds-o-xong${m.xong ? ' ds-da-xong' : ''}`, type: 'button',
+      'data-xong-id': m.id, disabled: dangXong.has(m.id),
       'aria-label': m.xong ? 'Đã xong' : `Đánh dấu xong: ${m.ten}`,
       onclick: async (e) => {
         e.stopPropagation();
-        if (m.xong || !nguonNhac || !conSong()) return;
-        nutXong.disabled = true;
+        if (m.xong || dangXong.has(m.id) || !nguonNhac || !conSong()) return;
+        dangXong.add(m.id); khoaNutCungMa(true);
         try {
           await goi(nguonNhac, 'xong', { id: m.id }, conSong);
-          await napDuLieu(); veLai();
-        } catch (err) { nutXong.disabled = false; baoLoiNho(err); }
+          await napDuLieu();
+          dangXong.delete(m.id);
+          veLai();
+        } catch (err) {
+          dangXong.delete(m.id); khoaNutCungMa(false); baoLoiNho(err);
+        }
       },
     }, bieuTuong('chon', 16)) : null;
     return h('div', {
@@ -264,6 +306,8 @@ export async function ve(cho, nguCanh) {
     dongBoAm();
 
     let dangGui = false;
+    const khongSuaDuoc = !laMoi && !coHanh(nguonNhac, 'sua');
+    if (khongSuaDuoc) loi.textContent = 'Nguồn này chưa sửa được.';
     const nutLuu = h('button', { class: 'nut nut-chinh', type: 'button' }, 'Lưu');
     const nutXong = !laMoi ? h('button', { class: 'nut', type: 'button' }, 'Đã xong') : null;
     const nutBa = !laMoi && coHanh(nguonNhac, 'xoa')
@@ -284,11 +328,11 @@ export async function ve(cho, nguCanh) {
       }) : null;
     const p = theoPopup(popup({
       ten: laMoi ? 'Thêm việc' : 'Nhắc việc', than,
-      chan: [nutBa, nutXong, nutLuu].filter(Boolean),
+      chan: [nutBa, nutXong, khongSuaDuoc ? null : nutLuu].filter(Boolean),
     }));
 
     nutLuu.addEventListener('click', async () => {
-      if (dangGui || !conSong()) return;
+      if (dangGui || khongSuaDuoc || !conSong()) return;
       if (!oViec.value.trim() || !oNgay.value) {
         loi.textContent = 'Anh ghi việc và ngày đã nhé.'; return;
       }
@@ -330,7 +374,7 @@ export async function ve(cho, nguCanh) {
           lap, nhac_truoc: nhacTruoc,
           ghi_chu: oGhiChu.value.trim(),
         };
-        await goi(nguonNhac, !laMoi && coHanh(nguonNhac, 'sua') ? 'sua' : 'them', thamSo, conSong);
+        await goi(nguonNhac, laMoi ? 'them' : 'sua', thamSo, conSong);
         p.dong(); await napDuLieu(); veLai(); toast('Đã lưu nhắc việc.');
       } catch (e) {
         dangGui = false; nutLuu.disabled = false;
@@ -367,7 +411,11 @@ export async function ve(cho, nguCanh) {
       const soTuan = Math.ceil(((new Date(`${dau}T12:00:00Z`).getUTCDay() + 6) % 7
         + ngayTrongThang(thangVe)) / 7);
       const cacNgay = Array.from({ length: soTuan * 7 }, (_, i) => congNgay(batDau, i));
-      await napAmChoNgay(cacNgay);
+      await Promise.all([
+        napAmChoNgay(cacNgay),
+        canTaiKhoang(cacNgay[0], cacNgay[cacNgay.length - 1])
+          ? napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]) : null,
+      ]);
       if (luot !== luotThang || thangVe !== thang || !conSong() || !p.phanTu.open) return;
       const oNgay = cacNgay.map((ma) => {
         const ds = mucTrongNgay(ma);
@@ -428,6 +476,12 @@ export async function ve(cho, nguCanh) {
       return;
     }
     const cacNgayTuan = Array.from({ length: 7 }, (_, i) => congNgay(dauTuanChon, i));
+    const denCan = congNgay(ngayChon, 31);
+    const tranXem = Math.min(thamSoTran(nguonSuKien, 'su_kien_sap_toi', 'so_ngay'), 3650);
+    if (!dangTaiKhoang && canTaiKhoang(cacNgayTuan[0], denCan)) {
+      napDuLieu(cacNgayTuan[0], denCan)
+        .then(() => { if (conSong()) veLai(chonLai); });
+    }
     napAmChoNgay(cacNgayTuan).then((kq) => {
       if (conSong() && kq.some(Boolean)) capNhatAmTaiCho();
     });
@@ -455,15 +509,22 @@ export async function ve(cho, nguCanh) {
     const datDap = (chu) => { dapTroLy = chu; dap.textContent = chu; };
     const nutDung = h('button', {
       class: 'nut', type: 'button', 'data-bam': 'dung-gui-cau', hidden: !dangGuiCau,
-      onclick: () => {
+      onclick: async () => {
         luotGuiCau += 1; dangGuiCau = false;
+        // Dừng là thôi chờ: xoá câu đang gửi để không gửi lại thành hai nhắc,
+        // nhưng giữ câu mới đang gõ dở nếu ô đã khác câu vừa gửi.
+        if (cauDangGo.trim() === cauDangGui) { cauDangGo = ''; oThem.value = ''; }
+        cauDangGui = '';
         nutGui.disabled = false; nutDung.hidden = true;
-        datDap('Đã dừng gửi câu.');
+        datDap('Đã thôi chờ, nhắc có thể đã được đặt');
+        await napDuLieu();
+        if (conSong()) veLai();
       },
     }, 'Dừng');
     const guiCau = async () => {
       const cau = cauDangGo.trim();
       if (!cau || dangGuiCau || !conSong()) return;
+      cauDangGui = cau;
       const luot = ++luotGuiCau;
       dangGuiCau = true; nutGui.disabled = true; nutDung.hidden = false;
       datDap('Đang gửi cho trợ lý…');
@@ -488,7 +549,8 @@ export async function ve(cho, nguCanh) {
         }
       } finally {
         if (luot === luotGuiCau) {
-          dangGuiCau = false; nutGui.disabled = false; nutDung.hidden = true;
+          dangGuiCau = false; cauDangGui = '';
+          nutGui.disabled = false; nutDung.hidden = true;
         }
       }
     };
@@ -548,8 +610,11 @@ export async function ve(cho, nguCanh) {
           + (chuAm(ngayChon, true) ? ` · âm lịch ${chuAm(ngayChon, true)}` : '')),
         viecNgay.length
           ? h('div', { class: 'ds-ds-viec' }, viecNgay.map((m) => hangMuc(m)))
-          : (loiSuKien || loiNhac) ? null
-            : h('p', { class: 'chu-phu' }, 'Ngày này chưa có việc nào.'),
+          : dangTaiKhoang ? h('p', { class: 'chu-phu' }, 'Đang tải…')
+            : (loiSuKien || loiNhac) ? null
+              : h('p', { class: 'chu-phu' }, nguonSuKien && ngayChon > congNgay(homNay(), tranXem)
+                ? `Ngày này chưa có nhắc việc. Lịch sự kiện chỉ xem trước được ${tranXem} ngày.`
+                : 'Ngày này chưa có việc nào.'),
         coModelNha && nguonNhac
           ? h('div', { class: 'ds-them-cau' }, oThem, nutGui, nutDung, dap) : null),
       h('aside', { class: 'ds-cot-phai-lich' },
@@ -558,13 +623,15 @@ export async function ve(cho, nguCanh) {
           sapToi.length
             ? h('div', { class: 'ds-ds-viec' }, sapToi.slice(0, 12).map((m) => h('div', {},
               h('div', { class: 'chu-phu ds-ngay-sap-toi' }, ngayChu(m.ma)), hangMuc(m, true))))
-            : (loiSuKien || loiNhac) ? null
-              : h('p', { class: 'chu-phu' }, 'Chưa có việc nào trong 31 ngày tới.')),
+            : dangTaiKhoang ? h('p', { class: 'chu-phu' }, 'Đang tải…')
+              : (loiSuKien || loiNhac) ? null
+                : h('p', { class: 'chu-phu' }, 'Chưa có việc nào trong 31 ngày tới.')),
         h('section', { class: 'the ds-the-phai' },
           h('h2', {}, 'Nhắc lặp lại'),
           lapLai.length
             ? h('div', { class: 'ds-ds-viec' }, lapLai.map((m) => hangMuc(m, true)))
-            : loiNhac ? null : h('p', { class: 'chu-phu' }, 'Chưa có nhắc lặp lại.')))));
+            : dangTaiKhoang ? h('p', { class: 'chu-phu' }, 'Đang tải…')
+              : loiNhac ? null : h('p', { class: 'chu-phu' }, 'Chưa có nhắc lặp lại.')))));
     if (chonLai) requestAnimationFrame(() => cho.querySelector(chonLai)?.focus());
   }
 

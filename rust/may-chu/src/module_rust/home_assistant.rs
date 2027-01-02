@@ -19,7 +19,7 @@
 //! ĐỢI chứ không chỉ «có đổi hay không».
 //! Khớp câu nói với thiết bị (`khop_nhanh.py`) nằm ở `khop_cau.rs`, dùng chung cho mọi module có thiết bị.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -249,6 +249,9 @@ fn hanh_dong_cua(mien: &str) -> &'static [HanhDong] {
         }
         "media_player" => {
             const DS: &[HanhDong] = &[
+                // Tắt máy khác với dừng bài: thiếu việc này thì «tắt tivi» bị làm thành «Dừng».
+                HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 128), ..hd("bat", "Bật", "turn_on", &["on", "idle", "playing", "paused", "buffering"]) },
+                HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 256), ..hd("tat", "Tắt", "turn_off", &["off", "standby"]) },
                 // Nhận bài (512) khác với phát tiếp (16384). Chưa khai khả năng là chưa biết, không phải bằng 0.
                 HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 16384), ..hd("phat", "Phát", "media_play", &["playing", "buffering"]) },
                 HanhDong { khi: |a| a["supported_features"].is_null() || co_bit(a, 1), ..hd("tam_dung", "Tạm dừng", "media_pause", &["paused"]) },
@@ -878,10 +881,15 @@ impl HomeAssistant {
             }
         };
         match lo.unwrap_or_else(|_| Err("quá 3 giây".into())) {
-            Ok(lo) => ds.lo = lo,
+            Ok((lo, vat_ly)) => {
+                ds.lo = lo;
+                // Sổ hỏng/quá hạn: giữ bảng vật lý đọc lần trước.
+                ds.vat_ly = vat_ly.unwrap_or_else(|| dem.as_ref().map(|d| d.1.vat_ly.clone()).unwrap_or_default());
+            }
             Err(loi) => {
                 tracing::warn!(loi = %loi, "home-assistant: không lấy được danh sách lộ diện");
                 ds.lo = dem.as_ref().map(|d| d.1.lo.clone()).unwrap_or_default();
+                ds.vat_ly = dem.as_ref().map(|d| d.1.vat_ly.clone()).unwrap_or_default();
                 giu = DEM_KHU_KHI_LOI;
             }
         }
@@ -892,8 +900,9 @@ impl HomeAssistant {
 
     /// Các thực thể chủ nhà cho trợ lý của Home Assistant thấy («Expose»). Home Assistant chỉ trả danh sách này qua WebSocket. Lỗi trả về
     /// không kèm nội dung khung tin: khung đầu chứa token.
-    async fn doc_lo_dien(&self) -> Result<HashSet<String>, String> {
+    async fn doc_lo_dien(&self) -> Result<(HashSet<String>, Option<HashMap<String, String>>), String> {
         let hong = |_| "WebSocket đứt giữa chừng".to_string();
+        let bat_dau = tokio::time::Instant::now();
         let (khach, url) = khach_http(self.cach, &format!("{}/api/websocket", self.goc)).await.map_err(|e| e.cau().to_string())?;
         let khoa = generate_key();
         let yc = khach.get(url).header("Connection", "Upgrade").header("Upgrade", "websocket");
@@ -911,9 +920,37 @@ impl HomeAssistant {
             let gui = match v["type"].as_str() {
                 Some("auth_required") => json!({"type": "auth", "access_token": self.token}),
                 Some("auth_ok") => json!({"id": 1, "type": "homeassistant/expose_entity/list"}),
-                Some("result") => {
+                Some("result") if v["id"] == 1 => {
                     let ds = v["result"]["exposed_entities"].as_object().ok_or("token không đọc được danh sách lộ diện (cần tài khoản quản trị)")?;
-                    return Ok(ds.iter().filter(|(_, t)| t["conversation"] == true).map(|(e, _)| e.clone()).collect());
+                    let lo: HashSet<String> = ds.iter().filter(|(_, t)| t["conversation"] == true).map(|(e, _)| e.clone()).collect();
+                    // Sổ đăng ký để biết mã vật lý; hỏng thì vẫn trả danh sách lộ diện.
+                    let doc_so = async {
+                        ws.send(Message::text(json!({"id": 2, "type": "config/entity_registry/list"}).to_string())).await.map_err(hong)?;
+                        // Nơi gọi chờ cả hàm 3 giây: sổ chậm phải thôi trước đó, kẻo mất luôn danh sách lộ diện đã có.
+                        let han = (tokio::time::Instant::now() + Duration::from_secs(2)).min(bat_dau + Duration::from_millis(2700));
+                        loop {
+                            let tin = tokio::time::timeout_at(han, ws.next()).await.map_err(|_| "quá hạn đọc sổ đăng ký".to_string())?.ok_or("WebSocket đứt giữa chừng")?.map_err(hong)?;
+                            let Message::Text(chu) = tin else { continue };
+                            let v: Value = serde_json::from_str(&chu).map_err(|_| "WebSocket trả sai định dạng".to_string())?;
+                            if v["id"] != 2 {
+                                continue;
+                            }
+                            let ds = v["result"].as_array().ok_or("sổ đăng ký sai định dạng".to_string())?;
+                            return Ok::<_, String>(ds.iter().filter(|d| d["platform"] == "mqtt").filter_map(|d| {
+                                let ma = d["unique_id"].as_str().filter(|m| !m.is_empty())?;
+                                let eid = d["entity_id"].as_str()?;
+                                // Kèm loại: một máy hay dùng chung `unique_id` cho công tắc và cảm biến của nó.
+                                Some((eid.to_string(), format!("mqtt:{}:{ma}", eid.split('.').next().unwrap_or(""))))
+                            }).collect::<HashMap<String, String>>());
+                        }
+                    };
+                    return Ok(match doc_so.await {
+                        Ok(vat_ly) => (lo, Some(vat_ly)),
+                        Err(_) => {
+                            tracing::warn!("home-assistant: không đọc được sổ đăng ký thực thể");
+                            (lo, None)
+                        }
+                    });
                 }
                 Some("auth_invalid") => return Err("token không được nhận".into()),
                 _ => continue,
@@ -954,7 +991,7 @@ impl HomeAssistant {
                 viec
             })
             .collect();
-        json!({
+        let mut ra = json!({
             "lo_dien": (!nha.lo.is_empty()).then(|| nha.lo.contains(eid)),
             "id": format!("{}.{eid}", self.tien_to),
             "ten": ten.unwrap_or_else(|| sach(eid, 100)),
@@ -968,7 +1005,11 @@ impl HomeAssistant {
             "thuoc_tinh": thuoc_tinh,
             // Chưa đọc được máy nào là máy an ninh thì chưa biết đèn hay loa này có thuộc camera không.
             "dung_ngay": nha.ro && do_thuong(mien),
-        })
+        });
+        if let Some(ma) = nha.vat_ly.get(eid) {
+            ra["ma_vat_ly"] = json!(ma);
+        }
+        ra
     }
 
     fn khai_automation(&self, eid: &str) -> Value {
@@ -1795,6 +1836,8 @@ struct Nha {
     an: HashSet<String>,
     /// Thực thể lộ diện. Trống là chưa biết: để lõi theo mặc định từng loại.
     lo: HashSet<String>,
+    /// Mã vật lý của thực thể MQTT: entity_id → «mqtt:<loại>:<unique_id>».
+    vat_ly: HashMap<String, String>,
     /// Đã đọc trọn khu vực, máy an ninh và mục ẩn ít nhất một lần.
     ro: bool,
 }
@@ -1883,6 +1926,16 @@ impl NguonThucThe for HomeAssistant {
 
     fn tien_to(&self) -> &str {
         &self.tien_to
+    }
+
+    fn khong_lo_dien(&self) -> BoxFuture<'_, BTreeSet<String>> {
+        Box::pin(async move {
+            let nha = self.khu_vuc().await;
+            nha.vat_ly.iter()
+                .filter(|(eid, _)| nha.an.contains(*eid) || (!nha.lo.is_empty() && !nha.lo.contains(*eid)))
+                .map(|(_, ma)| ma.clone())
+                .collect()
+        })
     }
 
     fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {

@@ -68,6 +68,10 @@ pub trait NguonThucThe: Send + Sync {
         hanh_dong: String,
         tham_so: Map<String, Value>,
     ) -> BoxFuture<'_, Result<Value, String>>;
+    /// Mã vật lý mà nguồn biết chủ nhà không cho lộ diện, kể cả mục nguồn không kê ra.
+    fn khong_lo_dien(&self) -> BoxFuture<'_, BTreeSet<String>> {
+        Box::pin(async { BTreeSet::new() })
+    }
     /// Như `thuc_hien` nhưng biết ai gọi (`quan_tri`, `nguoi_dung:<id>` hoặc mã khoá khách). Module giữ dữ liệu riêng của từng
     /// người thì cài hàm này. Lệnh được duyệt mang mã của người yêu cầu, không phải của người duyệt.
     fn thuc_hien_cho(
@@ -998,6 +1002,17 @@ pub(crate) fn hanh_dong_nguy_hiem(item: &Map<String, Value>, hanh_dong: &str) ->
         || item.get("tinh_nang").is_some_and(|tn| hanh_dong_khai(tn, hanh_dong, "rui_ro", &json!("nguy_hiem")))
 }
 
+/// Quản trị tự XEM trên web một mục chỉ đọc mà lõi vừa đổi định nghĩa: chưa xác nhận lại cũng xem được, không thì mỗi bản mới một lần
+/// lời nhắc hẹn im lặng. Chỉ cho người ngồi ở web: trợ lý gọi bằng «quan_tri», nó vẫn phải chờ xác nhận. Định nghĩa từ bên ngoài thì không.
+fn tu_xem_muc_moi(ai: &DanhTinh, item: &Map<String, Value>, hanh_dong: &str) -> bool {
+    let khai = Map::from_iter(item.iter().filter(|(k, _)| *k != "rui_ro").map(|(k, v)| (k.clone(), v.clone())));
+    ai.loai == LoaiNguoiGoi::QuanTri
+        && ai.id.starts_with("nguoi_dung:")
+        && item.get("cho_xac_nhan") == Some(&Value::Bool(true))
+        && item.get("rui_ro_mac_dinh").and_then(Value::as_str) == Some("doc")
+        && viec_chi_doc(&khai, hanh_dong)
+}
+
 pub(crate) fn cac_hanh_dong_ho_tro(tinh_nang: &Value) -> Vec<String> {
     let mut kq = Vec::new();
     let Some(arr) = tinh_nang.as_array() else {
@@ -1556,9 +1571,61 @@ fn dung_ban_ghi_thuc_the(
         let bam = bam_tinh_nang(&muc["tinh_nang"], muc["rui_ro_mac_dinh"].as_str());
         muc.insert("bam_dinh_nghia".to_string(), Value::String(bam));
     }
+    if let Some(ma) = raw.get("ma_vat_ly").and_then(Value::as_str).filter(|m| !m.is_empty()) {
+        muc.insert("ma_vat_ly".to_string(), Value::String(ma.to_string()));
+    }
     muc.insert("module".to_string(), Value::String(mod_id.to_string()));
     muc.insert("trang_thai".to_string(), trang_thai);
     muc
+}
+
+/// Gộp mục trùng vật lý: chỉ một mục còn lộ diện, mục thừa tắt và trỏ tới mục giữ. Mục quản trị đặt tay không đổi.
+fn gop_vat_ly(ds: &mut [Map<String, Value>], khong_lo: &BTreeSet<String>, dat_tay: &BTreeMap<String, bool>) {
+    let chu = |m: &Map<String, Value>, k: &str| m.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    for m in ds.iter_mut() {
+        if dat_tay.contains_key(&chu(m, "id")) {
+            continue;
+        }
+        if khong_lo.contains(&chu(m, "ma_vat_ly")) && !chu(m, "ma_vat_ly").is_empty() {
+            m.insert("lo_dien".into(), Value::Bool(false));
+        }
+    }
+    let mut nhom: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    for (i, m) in ds.iter().enumerate() {
+        let ma = chu(m, "ma_vat_ly");
+        if !ma.is_empty() && m.get("lo_dien") == Some(&Value::Bool(true)) && !dat_tay.contains_key(&chu(m, "id")) {
+            nhom.entry(ma).or_default().push(i);
+        }
+    }
+    for (ma, cac) in nhom {
+        if cac.len() < 2 {
+            continue;
+        }
+        let xep = |&i: &usize| {
+            let m = &ds[i];
+            let mat = m.get("trang_thai").and_then(|t| t.get("mat_ket_noi")) == Some(&Value::Bool(true));
+            let cho = m.get("cho_xac_nhan") == Some(&Value::Bool(true));
+            let goc = ma.starts_with(&format!("{}:", chu(m, "module")));
+            // Rủi ro chặt hơn, còn sống, không chờ xác nhận, nguồn gốc của mã, rồi id nhỏ hơn.
+            (std::cmp::Reverse(bac_rui_ro(&chu(m, "rui_ro"))), mat, cho, !goc, chu(m, "id"))
+        };
+        let giu = *cac.iter().min_by_key(|i| xep(i)).expect("nhóm không rỗng");
+        let id_giu = chu(&ds[giu], "id");
+        // Mục giữ không có khu mà mục kia có thì lấy khu và tên của mục kia.
+        if chu(&ds[giu], "khu").is_empty()
+            && let Some(&kia) = cac.iter().find(|&&i| i != giu && !chu(&ds[i], "khu").is_empty())
+        {
+            let (khu, ten) = (ds[kia].get("khu").cloned().unwrap_or(Value::Null), chu(&ds[kia], "ten"));
+            ds[giu].insert("khu".into(), khu);
+            ds[giu].insert("ten".into(), Value::String(ten));
+        }
+        for i in cac {
+            if i != giu {
+                ds[i].insert("lo_dien".into(), Value::Bool(false));
+                ds[i].insert("trung_voi".into(), Value::String(id_giu.clone()));
+            }
+        }
+    }
 }
 
 /// Gộp danh sách thực thể từ mọi `NguonThucThe` đã đăng ký kèm lọc và rủi ro hiệu lực.
@@ -1573,6 +1640,7 @@ pub(crate) async fn lay_danh_sach_thuc_the(
     let so = doc_ghi_de_va_xac_nhan(state)?;
     let ds_nguon = state.quan_tri.thiet_bi.danh_sach_nguon();
     let mut ket_qua = Vec::new();
+    let mut khong_lo = BTreeSet::new();
     let mut loi_module = Vec::new();
     let mut id_da_co = BTreeSet::new();
 
@@ -1596,6 +1664,9 @@ pub(crate) async fn lay_danh_sach_thuc_the(
             }
         };
 
+        if let Ok(ma) = tokio::time::timeout(Duration::from_secs(5_u64), nguon.khong_lo_dien()).await {
+            khong_lo.extend(ma);
+        }
         let mut hop_le = Vec::new();
         let mut ids = Vec::new();
         for item in raw_entities {
@@ -1646,6 +1717,8 @@ pub(crate) async fn lay_danh_sach_thuc_the(
 
         ket_qua.extend(hop_le);
     }
+
+    gop_vat_ly(&mut ket_qua, &khong_lo, &so.2);
 
     let q_chuan = loc_q
         .map(str::trim)
@@ -1845,7 +1918,7 @@ pub(crate) async fn thuc_hien_hanh_dong(
     let la_quan_tri = danh_tinh.loai == LoaiNguoiGoi::QuanTri;
     let nguoi_goi = &danh_tinh.id;
     let nguon_dau = if la_quan_tri { "quan_tri" } else { "http" };
-    let nguy_hiem = hanh_dong_nguy_hiem(item, hanh_dong);
+    let nguy_hiem = hanh_dong_nguy_hiem(item, hanh_dong) && !tu_xem_muc_moi(danh_tinh, item, hanh_dong);
 
     if nguy_hiem {
         if la_quan_tri {
@@ -2753,6 +2826,73 @@ mod tests {
         assert_eq!(xet(muc("ghi", json!({"thuoc_tinh": {"nguon_ngoai": true}})), &[]), khoa(true));
         assert_eq!(xet(muc("ghi", json!({"tinh_nang": [{"hanh_dong": "goi", "dau_van_tay": "x"}]})), &[]), khoa(true));
         assert_eq!(xet(muc("doc", json!({"tinh_nang": [{"hanh_dong": "xoa", "rui_ro": "ghi"}]})), &[]), khoa(true));
+    }
+
+    #[test]
+    fn quan_tri_o_web_tu_xem_duoc_muc_chi_doc_vua_doi_dinh_nghia() {
+        let ai = |loai, id: &str| DanhTinh { loai, id: id.into(), pham_vi: Vec::new() };
+        let muc = |mac_dinh: &str, cho: bool, ngoai: bool| {
+            json!({"rui_ro": "nguy_hiem", "rui_ro_mac_dinh": mac_dinh, "cho_xac_nhan": cho, "thuoc_tinh": {"nguon_ngoai": ngoai},
+                "tinh_nang": [{"hanh_dong": "xem"}, {"hanh_dong": "xoa", "rui_ro": "ghi"}, {"hanh_dong": "mo", "rui_ro": "nguy_hiem"}]})
+            .as_object().cloned().unwrap_or_default()
+        };
+        let web = ai(LoaiNguoiGoi::QuanTri, "nguoi_dung:nd_1");
+        assert!(tu_xem_muc_moi(&web, &muc("doc", true, false), "xem"));
+        for (nguoi, m, viec) in [
+            (&web, muc("doc", true, false), "xoa"),
+            (&web, muc("doc", true, false), "mo"),
+            (&web, muc("ghi", true, false), "xem"),
+            (&web, muc("doc", true, true), "xem"),
+            // Đã xác nhận mà vẫn «nguy hiểm» là quản trị tự nâng: giữ.
+            (&web, muc("doc", false, false), "xem"),
+            (&ai(LoaiNguoiGoi::QuanTri, "quan_tri"), muc("doc", true, false), "xem"),
+            (&ai(LoaiNguoiGoi::Khach, "nguoi_dung:nd_2"), muc("doc", true, false), "xem"),
+        ] {
+            assert!(!tu_xem_muc_moi(nguoi, &m, viec), "{} {viec}", nguoi.id);
+        }
+    }
+
+    #[test]
+    fn gop_vat_ly_giu_mot_muc_lo_dien() {
+        let muc = |id: &str, ma: Option<&str>, rr: &str, mat: bool, cho: bool, module: &str, khu: &str, ten: &str| {
+            let mut m = json!({"id": id, "ten": ten, "khu": khu, "lo_dien": true, "rui_ro": rr, "cho_xac_nhan": cho,
+                "module": module, "trang_thai": {"mat_ket_noi": mat}});
+            if let Some(ma) = ma {
+                m["ma_vat_ly"] = json!(ma);
+            }
+            m.as_object().cloned().unwrap_or_default()
+        };
+        let lo = |ds: &[Map<String, Value>]| ds.iter().map(|m| m["lo_dien"] == true).collect::<Vec<_>>();
+        // Cùng mã còn một mục lộ diện, mục thừa trỏ tới mục giữ.
+        let mut ds = vec![muc("a.1", Some("mqtt:x"), "ghi", false, false, "mqtt", "", "Ổ"), muc("b.1", Some("mqtt:x"), "ghi", false, false, "home_assistant", "", "Ổ")];
+        gop_vat_ly(&mut ds, &BTreeSet::new(), &BTreeMap::new());
+        assert_eq!(lo(&ds), [true, false]);
+        assert_eq!(ds[1]["trung_voi"], "a.1");
+        // Trùng tên khác mã còn hai; không mã giữ nguyên.
+        let mut ds = vec![muc("a.1", Some("mqtt:x"), "ghi", false, false, "mqtt", "", "Ổ"), muc("b.1", Some("mqtt:y"), "ghi", false, false, "home_assistant", "", "Ổ"),
+            muc("c.1", None, "ghi", false, false, "mqtt", "", "Ổ")];
+        gop_vat_ly(&mut ds, &BTreeSet::new(), &BTreeMap::new());
+        assert_eq!(lo(&ds), [true, true, true]);
+        // Mã trong khong_lo thì tắt; đặt tay thì giữ.
+        let khong: BTreeSet<String> = ["mqtt:x".to_string()].into();
+        let mut ds = vec![muc("a.1", Some("mqtt:x"), "ghi", false, false, "mqtt", "", "Ổ")];
+        gop_vat_ly(&mut ds, &khong, &BTreeMap::new());
+        assert_eq!(lo(&ds), [false]);
+        let dat: BTreeMap<String, bool> = [("a.1".to_string(), true)].into();
+        let mut ds = vec![muc("a.1", Some("mqtt:x"), "ghi", false, false, "mqtt", "", "Ổ"), muc("b.1", Some("mqtt:x"), "ghi", false, false, "home_assistant", "", "Ổ")];
+        gop_vat_ly(&mut ds, &khong, &dat);
+        assert_eq!(lo(&ds), [true, false], "đặt tay giữ, mục kia tắt vì khong_lo");
+        // Bên nguy hiểm được giữ; mục mất kết nối nhường mục còn sống.
+        let mut ds = vec![muc("a.1", Some("mqtt:x"), "ghi", false, false, "mqtt", "", "Ổ"), muc("b.1", Some("mqtt:x"), "nguy_hiem", false, false, "home_assistant", "", "Ổ")];
+        gop_vat_ly(&mut ds, &BTreeSet::new(), &BTreeMap::new());
+        assert_eq!(lo(&ds), [false, true]);
+        let mut ds = vec![muc("a.1", Some("mqtt:x"), "ghi", true, false, "mqtt", "", "Ổ"), muc("b.1", Some("mqtt:x"), "ghi", false, false, "home_assistant", "", "Ổ")];
+        gop_vat_ly(&mut ds, &BTreeSet::new(), &BTreeMap::new());
+        assert_eq!(lo(&ds), [false, true]);
+        // Mục giữ lấy khu và tên của mục kia.
+        let mut ds = vec![muc("a.1", Some("mqtt:x"), "ghi", false, false, "mqtt", "", "Tên MQTT"), muc("b.1", Some("mqtt:x"), "ghi", false, false, "home_assistant", "Bếp", "Ổ bếp")];
+        gop_vat_ly(&mut ds, &BTreeSet::new(), &BTreeMap::new());
+        assert_eq!((ds[0]["khu"].as_str(), ds[0]["ten"].as_str()), (Some("Bếp"), Some("Ổ bếp")));
     }
 
     #[test]

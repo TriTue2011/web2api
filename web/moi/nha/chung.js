@@ -11,8 +11,11 @@ export const DEVICE_CLASS_CAM_BIEN = ['temperature', 'humidity', 'illuminance', 
 
 export const tinhNang = (tb) => (Array.isArray(tb?.tinh_nang) ? tb.tinh_nang : []);
 // Chỉ tính năng người dùng được phép: bỏ chi_quan_tri ở mọi đường
-// (thẻ, popup, lệnh hàng loạt) qua một danh sách chung này.
-export const tinhNangDuocPhep = (tb) => tinhNang(tb).filter((t) => !t.chi_quan_tri);
+// (thẻ, popup, lệnh hàng loạt) qua một danh sách chung này, trừ khi
+// người đang đăng nhập là quản trị; không biết vai thì bỏ như cũ.
+const laQuanTri = () => (K.toi?.vai || K.vai) === 'admin';
+export const tinhNangDuocPhep = (tb) => tinhNang(tb)
+  .filter((t) => laQuanTri() || !t.chi_quan_tri);
 export const timTinhNang = (tb, ten) => tinhNangDuocPhep(tb).find((t) => t.hanh_dong === ten);
 export const coBatTat = (tb) => !!(timTinhNang(tb, 'bat') && timTinhNang(tb, 'tat'));
 export const deviceClass = (tb) => tb?.thuoc_tinh?.device_class || '';
