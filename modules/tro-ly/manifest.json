@@ -43,6 +43,14 @@
       "mo_ta": "Cách xưng hô, giọng điệu, điều cần nhớ khi trả lời. Áp dụng cho mọi người nhắn."
     },
     {
+      "khoa": "loi_dan_chu",
+      "nhan": "Dặn riêng cho chủ nhà",
+      "kieu": "chuoi",
+      "bat_buoc": false,
+      "mac_dinh": null,
+      "mo_ta": "Giọng điệu và cách trả lời chỉ dùng khi chủ nhà nhắn, ở cả web và kênh nhắn tin. Người khác không thấy ảnh hưởng của mục này."
+    },
+    {
       "khoa": "module_nguoi_nha",
       "nhan": "Module mở cho người nhà",
       "kieu": "chuoi",

@@ -44,7 +44,7 @@ const NGHI_429_MAC_DINH: f64 = 60.0;
 const NGHI_429_TRAN: f64 = 600.0;
 const TRAN_GIAY_AN_TOAN: f64 = 86_400.0;
 const NOI_DUONG: &str = " > ";
-const TEN_DANH_RIENG: &[&str] = &["combo", "trang-thai", "vi-tri"];
+const TEN_DANH_RIENG: &[&str] = &["combo", "trang-thai", "vi-tri", "goi-y"];
 const HEADER_BO_COMBO: &[&str] = &[
     "content-length",
     "content-type",
@@ -109,12 +109,87 @@ fn lam_tron_1(v: f64) -> f64 {
 }
 
 fn doc_retry_after(gia_tri: Option<&str>) -> f64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64());
+    doc_retry_after_tai(gia_tri, now)
+}
+
+fn doc_retry_after_tai(gia_tri: Option<&str>, now_epoch: f64) -> f64 {
     let Some(s) = gia_tri.map(str::trim).filter(|s| !s.is_empty()) else {
         return NGHI_429_MAC_DINH;
     };
-    match s.parse::<f64>() {
-        Ok(v) if v.is_finite() => v.clamp(1.0, NGHI_429_TRAN),
-        _ => NGHI_429_MAC_DINH,
+    if let Ok(v) = s.parse::<f64>() {
+        // Số âm là tiêu đề hỏng, không phải lệnh thử lại ngay.
+        return if v.is_finite() && v >= 0.0 {
+            v.clamp(1.0, NGHI_429_TRAN)
+        } else {
+            NGHI_429_MAC_DINH
+        };
+    }
+    // Ngày HTTP đọc bằng hàm dùng chung với chuyen_tiep_openai (cả ba dạng).
+    crate::chuyen_tiep_openai::ngay_http(s)
+        .map(|epoch| (epoch - now_epoch).clamp(1.0, NGHI_429_TRAN))
+        .unwrap_or(NGHI_429_MAC_DINH)
+}
+
+/// Khoá dính phiên phải thuộc về chủ thể đã xác thực: hai khoá API khác nhau
+/// mở cùng một lời chào không được dùng chung tuyến đã dính. Không có tiêu đề
+/// xác thực ổn định thì tắt dính phiên thay vì dùng khoá chung.
+fn khoa_phien_theo_chu_the(khoa: Option<String>, headers: &HeaderMap) -> Option<String> {
+    let khoa = khoa?;
+    let xac_thuc = headers
+        .get(header::AUTHORIZATION)
+        .or_else(|| headers.get("x-api-key"))
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    Some(sha256_hex(format!("{xac_thuc}\0{khoa}").as_bytes()))
+}
+
+#[cfg(test)]
+mod kiem_g086 {
+    use super::*;
+
+    #[test]
+    fn retry_after_dang_ngay_http_va_so_am() {
+        // Wed, 21 Oct 2015 07:28:00 GMT = epoch 1445412480.
+        let now = 1_445_412_480.0 - 300.0;
+        assert_eq!(
+            doc_retry_after_tai(Some("Wed, 21 Oct 2015 07:28:00 GMT"), now),
+            300.0
+        );
+        assert_eq!(doc_retry_after_tai(Some("-10"), now), NGHI_429_MAC_DINH);
+        assert_eq!(doc_retry_after_tai(Some("hong"), now), NGHI_429_MAC_DINH);
+        assert_eq!(doc_retry_after_tai(Some("120"), now), 120.0);
+        assert_eq!(doc_retry_after_tai(Some("99999"), now), NGHI_429_TRAN);
+    }
+
+    #[test]
+    fn khoa_phien_khac_chu_the_thi_khac_nhau() {
+        let mut a = HeaderMap::new();
+        a.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer khoa-a"));
+        let mut b = HeaderMap::new();
+        b.insert(header::AUTHORIZATION, HeaderValue::from_static("Bearer khoa-b"));
+        let khoa = || Some("cung-loi-chao".to_string());
+        assert_ne!(khoa_phien_theo_chu_the(khoa(), &a), khoa_phien_theo_chu_the(khoa(), &b));
+        assert_eq!(khoa_phien_theo_chu_the(khoa(), &a), khoa_phien_theo_chu_the(khoa(), &a));
+        assert_eq!(khoa_phien_theo_chu_the(khoa(), &HeaderMap::new()), None);
+    }
+
+    #[test]
+    fn ten_goi_y_la_ten_danh_rieng() {
+        assert!(TEN_DANH_RIENG.contains(&"goi-y"));
+    }
+
+    #[test]
+    fn combo_json_hong_la_loi_toan_tep() {
+        let thu_muc = std::env::temp_dir().join(format!("w2a-combo-hong-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&thu_muc);
+        fs::create_dir_all(&thu_muc).unwrap();
+        fs::write(thu_muc.join("combo.json"), "{hong").unwrap();
+        assert!(doc_tat_ca_hop_le(&thu_muc).is_err());
+        let _ = fs::remove_dir_all(&thu_muc);
     }
 }
 
@@ -565,6 +640,43 @@ impl BoDinhPhien {
     }
 }
 
+/// Bước tắt hoặc thiếu khả năng của combo thì không dùng được, kèm mã lý do như lúc chạy.
+fn dung_duoc_va_ly_do(bat: bool, thieu_kha_nang: bool) -> (bool, Value) {
+    if !bat {
+        (false, Value::String("buoc_tat".to_string()))
+    } else if thieu_kha_nang {
+        (false, Value::String("capability_not_supported".to_string()))
+    } else {
+        (true, Value::Null)
+    }
+}
+
+/// Hạn chung đã qua thì không bắt đầu bước nào nữa, kể cả bước đầu.
+fn da_het_han(han: Instant) -> bool {
+    Instant::now() >= han
+}
+
+#[cfg(test)]
+mod kiem_thap_11_combo {
+    use super::*;
+
+    #[test]
+    fn buoc_thieu_kha_nang_khong_bao_dung_duoc() {
+        assert_eq!(dung_duoc_va_ly_do(true, true), (false, json!("capability_not_supported")));
+        assert_eq!(dung_duoc_va_ly_do(true, false), (true, Value::Null));
+        assert_eq!(dung_duoc_va_ly_do(false, false), (false, json!("buoc_tat")));
+    }
+
+    #[test]
+    fn han_da_qua_thi_khong_bat_dau_buoc_dau() {
+        let now = Instant::now();
+        if let Some(qua) = now.checked_sub(std::time::Duration::from_secs(1)) {
+            assert!(da_het_han(qua));
+        }
+        assert!(!da_het_han(now + std::time::Duration::from_secs(60)));
+    }
+}
+
 /// Trạng thái quản trị và runtime của hệ thống combo.
 pub struct TrangThaiCombo {
     pub(crate) cau_chi: Mutex<BoCauChi>,
@@ -639,57 +751,41 @@ fn kiem_hinh_dang(ten: &str, du_lieu: &Value) -> Result<MucCombo, LoiApi> {
     let Some(obj) = du_lieu.as_object() else {
         return Err(loi_400("Combo phải là đối tượng JSON", "invalid_request"));
     };
-    let Some(buoc_arr) = obj.get("buoc").and_then(Value::as_array) else {
-        return Err(loi_400(
-            format!("«buoc» phải là danh sách 1–{TRAN_SO_BUOC} bước"),
-            "invalid_request",
-        ));
-    };
-    if buoc_arr.is_empty() || buoc_arr.len() > TRAN_SO_BUOC {
-        return Err(loi_400(
-            format!("«buoc» phải là danh sách 1–{TRAN_SO_BUOC} bước"),
-            "invalid_request",
-        ));
-    }
-    let mut buoc_chuan = Vec::with_capacity(buoc_arr.len());
-    for (idx, b) in buoc_arr.iter().enumerate() {
-        let i = idx + 1_usize;
-        let Some(b_obj) = b.as_object() else {
-            return Err(loi_400(
-                format!("Bước {i}: phải là đối tượng {{\"model\", \"bat\"}}"),
-                "invalid_request",
-            ));
-        };
-        let Some(model) = b_obj
-            .get("model")
-            .and_then(Value::as_str)
-            .filter(|s| mau_model_buoc_hop_le(s))
-        else {
-            return Err(loi_400(
-                format!("Bước {i}: «model» phải có dạng <tiền tố>/<tên> (ASCII in được, không khoảng trắng)"),
-                "invalid_request",
-            ));
-        };
-        if model.starts_with("combo/") {
-            return Err(loi_400(
-                format!("Bước {i}: không lồng combo trong combo"),
-                "invalid_request",
-            ));
-        }
-        let bat = match b_obj.get("bat") {
-            None => true,
-            Some(Value::Bool(v)) => *v,
-            Some(_) => {
-                return Err(loi_400(
-                    format!("Bước {i}: «bat» phải là true/false"),
-                    "invalid_request",
-                ));
+    fn kiem_buoc(obj: &Map<String, Value>, khoa: &str, bat_buoc: bool) -> Result<Vec<BuocCombo>, LoiApi> {
+        let Some(arr) = obj.get(khoa).and_then(Value::as_array) else {
+            if !bat_buoc && obj.get(khoa).is_none() {
+                return Ok(Vec::new());
             }
+            return Err(loi_400(format!("«{khoa}» phải là danh sách {}–{TRAN_SO_BUOC} bước", usize::from(bat_buoc)), "invalid_request"));
         };
-        buoc_chuan.push(BuocCombo {
-            model: model.to_string(),
-            bat,
-        });
+        if (bat_buoc && arr.is_empty()) || arr.len() > TRAN_SO_BUOC {
+            return Err(loi_400(format!("«{khoa}» phải là danh sách {}–{TRAN_SO_BUOC} bước", usize::from(bat_buoc)), "invalid_request"));
+        }
+        let mut chuan = Vec::with_capacity(arr.len());
+        for (idx, b) in arr.iter().enumerate() {
+            let i = idx + 1_usize;
+            let Some(b_obj) = b.as_object() else {
+                return Err(loi_400(format!("Bước {i}: phải là đối tượng {{\"model\", \"bat\"}}"), "invalid_request"));
+            };
+            let Some(model) = b_obj.get("model").and_then(Value::as_str).filter(|s| mau_model_buoc_hop_le(s)) else {
+                return Err(loi_400(format!("Bước {i}: «model» phải có dạng <tiền tố>/<tên> (ASCII in được, không khoảng trắng)"), "invalid_request"));
+            };
+            if model.starts_with("combo/") {
+                return Err(loi_400(format!("Bước {i}: không lồng combo trong combo"), "invalid_request"));
+            }
+            let bat = match b_obj.get("bat") {
+                None => true,
+                Some(Value::Bool(v)) => *v,
+                Some(_) => return Err(loi_400(format!("Bước {i}: «bat» phải là true/false"), "invalid_request")),
+            };
+            chuan.push(BuocCombo { model: model.to_string(), bat });
+        }
+        Ok(chuan)
+    }
+    let buoc_chuan = kiem_buoc(obj, "buoc", true)?;
+    let phu_chuan = kiem_buoc(obj, "phu", false)?;
+    if phu_chuan.iter().any(|p| buoc_chuan.iter().any(|b| b.model == p.model)) {
+        return Err(loi_400("Một model không được nằm ở cả nhóm Chính và nhóm Phụ", "invalid_request"));
     }
 
     let kha_nang = match obj.get("kha_nang") {
@@ -744,11 +840,15 @@ fn kiem_hinh_dang(ten: &str, du_lieu: &Value) -> Result<MucCombo, LoiApi> {
         None | Some(Value::Null) => None,
         Some(v) => Some(kiem_nhom(v)?),
     };
+    if nhom.is_some() && !phu_chuan.is_empty() {
+        return Err(loi_400("Combo code không được có nhóm «phu»", "invalid_request"));
+    }
     Ok(MucCombo {
         ten,
         mo_ta,
         kha_nang,
         buoc: buoc_chuan,
+        phu: phu_chuan,
         nhom,
     })
 }
@@ -800,6 +900,9 @@ fn combo_to_json(cb: &MucCombo) -> Value {
         "kha_nang": cb.kha_nang,
         "buoc": buoc,
     });
+    if !cb.phu.is_empty() {
+        ra["phu"] = Value::Array(cb.phu.iter().map(|b| json!({ "model": b.model, "bat": b.bat })).collect());
+    }
     if let Some(n) = &cb.nhom {
         ra["nhom"] = json!({"ke_hoach": n.ke_hoach, "kiem": n.kiem, "soat": n.soat, "ky_nang": n.ky_nang, "so_vong": n.so_vong});
     }
@@ -821,12 +924,26 @@ fn doc_combo_tho(data_dir: &Path) -> Result<Map<String, Value>, String> {
     }
 }
 
-fn doc_tat_ca_hop_le(data_dir: &Path) -> (BTreeMap<String, MucCombo>, usize) {
+/// Lỗi đọc toàn tệp combo.json: cả ba đường GET cùng trả 500 này.
+fn loi_doc_combo() -> Response {
+    loi_no_store(LoiApi::new(
+        500_u16,
+        "Không đọc được combo.json".to_string(),
+        Some("api_error"),
+        Some("internal_error"),
+    ))
+}
+
+fn doc_tat_ca_hop_le(
+    data_dir: &Path,
+) -> Result<(BTreeMap<String, MucCombo>, usize), String> {
     let raw = match doc_combo_tho(data_dir) {
         Ok(m) => m,
         Err(e) => {
-            tracing::warn!(loi = %e, "combo.json không đọc được, coi như chưa có combo");
-            return (BTreeMap::new(), 1_usize);
+            tracing::warn!(loi = %e, "combo.json không đọc được");
+            // Lỗi toàn tệp, khác mục hỏng lẻ: nơi gọi phải trả 500 chứ không
+            // được coi như chưa có combo nào.
+            return Err(e);
         }
     };
     let mut ra = BTreeMap::new();
@@ -841,7 +958,7 @@ fn doc_tat_ca_hop_le(data_dir: &Path) -> (BTreeMap<String, MucCombo>, usize) {
             }
         }
     }
-    (ra, hong)
+    Ok((ra, hong))
 }
 
 fn nap_snapshot_day_du(state: &AppState) -> ThongTinSnapshot {
@@ -854,16 +971,13 @@ fn phan_giai_buoc(
     snap: &ThongTinSnapshot,
     snap_rs: &SnapshotSoModule,
     model: &str,
-) -> Result<(String, Option<String>), &'static str> {
-    let mut kq = chon_module_cho_model(snap_rs, model, &[]);
-    if let KetQuaChonModule::Ok { ref id, .. } = kq
-        && let Some(cd) = snap.model_cai_dat.get(id)
-        && !cd.tat.is_empty()
-    {
-        kq = chon_module_cho_model(snap_rs, model, &cd.tat);
-    }
-    match kq {
-        KetQuaChonModule::Ok { id, tien_to } => Ok((id, tien_to)),
+) -> Result<(String, Option<String>, String), &'static str> {
+    let model = snap.model_chay(model);
+    match chon_module_cho_model(snap_rs, &model, &[]) {
+        KetQuaChonModule::Ok { id, tien_to } => {
+            snap.kiem_model_bat(snap_rs, &id, &model).map_err(|(_, code, _)| code)?;
+            Ok((id, tien_to, model))
+        }
         KetQuaChonModule::Loi { code, .. } => Err(code),
     }
 }
@@ -882,6 +996,7 @@ fn model_co_trong_so(snap: &ThongTinSnapshot, mod_id: &str, tien_to: Option<&str
     let tt = tien_to
         .or_else(|| snap.catalog.get(mod_id).map(|c| c.tien_to.as_str()))
         .or_else(|| snap.tu_xa.get(mod_id).map(|t| t.tien_to.as_str()))?;
+    let model = ten_model_day_du(tt, model);
     let tim_thay = ds.iter().any(|m| m.con && ten_model_day_du(tt, &m.id) == model);
     Some(tim_thay)
 }
@@ -914,7 +1029,10 @@ async fn dispatch_goc(State(state): State<AppState>, req: Request) -> Response {
     if *req.method() != Method::GET {
         return loi_405("/api/combo", req.method(), "GET");
     }
-    let (tat_ca, hong) = doc_tat_ca_hop_le(&state.cau_hinh.data_dir);
+    let (tat_ca, hong) = match doc_tat_ca_hop_le(&state.cau_hinh.data_dir) {
+        Ok(kq) => kq,
+        Err(_) => return loi_doc_combo(),
+    };
     let combos: Vec<Value> = tat_ca.values().map(combo_to_json).collect();
     json_no_store(json!({
         "combos": combos,
@@ -955,7 +1073,10 @@ async fn dispatch_con(State(state): State<AppState>, req: Request) -> Response {
 fn xu_ly_trang_thai(state: &AppState) -> Response {
     let snap = nap_snapshot_day_du(state);
     let snap_rs = snap.thanh_snapshot_chon_model();
-    let (tat_ca, _) = doc_tat_ca_hop_le(&state.cau_hinh.data_dir);
+    let (tat_ca, _) = match doc_tat_ca_hop_le(&state.cau_hinh.data_dir) {
+        Ok(kq) => kq,
+        Err(_) => return loi_doc_combo(),
+    };
     let now = Instant::now();
     let nghi_giay = thoi_gian_nghi_cau_chi();
     let cb_state = &state.quan_tri.combo;
@@ -974,19 +1095,20 @@ fn xu_ly_trang_thai(state: &AppState) -> Response {
                         "ly_do": code,
                     }));
                 }
-                Ok((mod_id, _)) => {
+                Ok((mod_id, _, _)) => {
                     let cau_chi = giu(&cb_state.cau_chi).cua_module(&mod_id, now, nghi_giay);
                     let ha_bac = giu(&cb_state.han_muc).cua_buoc(&mod_id, &b.model, now);
-                    let ly_do = if b.bat {
-                        Value::Null
-                    } else {
-                        Value::String("buoc_tat".to_string())
-                    };
+                    // Xét khả năng như lúc chạy: bước không làm được việc nào của combo thì không bao giờ được thử.
+                    let thieu_kha_nang = snap.kha_nang_module(&mod_id).is_some_and(|(cung_cap, _)| {
+                        let co_refs: Vec<&str> = cung_cap.iter().map(String::as_str).collect();
+                        !cb.kha_nang.is_empty() && cb.kha_nang.iter().all(|k| kiem_kha_nang(&co_refs, &mod_id, k, &[k]).is_err())
+                    });
+                    let (dung_duoc, ly_do) = dung_duoc_va_ly_do(b.bat, thieu_kha_nang);
                     buoc_ra.push(json!({
                         "model": b.model,
                         "bat": b.bat,
                         "module": mod_id,
-                        "dung_duoc": b.bat,
+                        "dung_duoc": dung_duoc,
                         "ly_do": ly_do,
                         "cau_chi": cau_chi,
                         "ha_bac": ha_bac,
@@ -1083,7 +1205,10 @@ fn xu_ly_lay_mot(state: &AppState, ten: &str) -> Response {
         Ok(t) => t,
         Err(e) => return loi_no_store(e),
     };
-    let (tat_ca, _) = doc_tat_ca_hop_le(&state.cau_hinh.data_dir);
+    let (tat_ca, _) = match doc_tat_ca_hop_le(&state.cau_hinh.data_dir) {
+        Ok(kq) => kq,
+        Err(_) => return loi_doc_combo(),
+    };
     match tat_ca.get(&ten) {
         Some(cb) => json_no_store(combo_to_json(cb)),
         None => loi_no_store(LoiApi::new(
@@ -1122,8 +1247,8 @@ async fn xu_ly_cap_nhat(state: &AppState, ten: &str, req: Request) -> Response {
             Err(code) => {
                 bo_qua.push(json!({ "buoc": i, "ly_do": code }));
             }
-            Ok((mod_id, tien_to)) => {
-                if model_co_trong_so(&snap, &mod_id, tien_to.as_deref(), &b.model) == Some(false) {
+            Ok((mod_id, tien_to, model)) => {
+                if model_co_trong_so(&snap, &mod_id, tien_to.as_deref(), &model) == Some(false) {
                     bo_qua.push(json!({ "buoc": i, "ly_do": "model_khong_co" }));
                 }
             }
@@ -1286,6 +1411,7 @@ fn xu_ly_xoa(state: &AppState, ten: &str) -> Response {
 
 #[derive(Debug, Clone)]
 struct BuocUngVien {
+    model_chay: String,
     module: String,
     tien_to: Option<String>,
     model: String,
@@ -1589,7 +1715,7 @@ async fn thu_mot_buoc(
 ) -> KetQuaThu {
     let mut than_buoc = than_goc.clone();
     if let Some(obj) = than_buoc.as_object_mut() {
-        obj.insert("model".to_string(), Value::String(b.model.clone()));
+        obj.insert("model".to_string(), Value::String(b.model_chay.clone()));
     }
     let han_tokio = tokio::time::Instant::from_std(han);
 
@@ -1765,7 +1891,13 @@ pub async fn chay_combo(
         return e.into_response();
     }
 
-    let Some(cb) = snap.combos.get(ten) else {
+    let (ten_goc, la_phu) = match ten.strip_suffix("#phu") {
+        Some(t) => (t, true),
+        None => (ten, false),
+    };
+    // Chỉ module trong nhà hỏi được nhóm Phụ; người khác thấy như combo không có.
+    let duoc = |cb: &&MucCombo| !la_phu || (danh_tinh.id.starts_with("module:") && !cb.phu.is_empty());
+    let Some(cb) = snap.combos.get(ten_goc).filter(duoc) else {
         return LoiApi::new(
             404_u16,
             format!("Không có combo '{ten}' (xem GET /v1/models)."),
@@ -1775,7 +1907,9 @@ pub async fn chay_combo(
         .into_response();
     };
     let toi_da = toi_da_giay();
-    chay_buoc(state, snap, danh_tinh, headers, than, stream, ten, &cb.buoc, viec, cong_giay(Instant::now(), toi_da), toi_da).await
+    let cac_buoc = if la_phu { &cb.phu } else { &cb.buoc };
+    // Hộp lại: trợ lý gọi combo, combo gọi máy từ xa; không hộp thì các khối tương lai lồng nhau làm tràn ngăn xếp.
+    Box::pin(chay_buoc(state, snap, danh_tinh, headers, than, stream, ten, cac_buoc, viec, cong_giay(Instant::now(), toi_da), toi_da)).await
 }
 
 /// Thử lần lượt một danh sách model: quyền của người gọi, cầu chì, hạn mức và phiên dính như nhau dù là bước của combo thường hay một
@@ -1806,13 +1940,15 @@ pub(super) async fn chay_buoc(
             ly_do.push(format!("bước {so_buoc}: buoc_tat"));
             continue;
         }
-        let (mod_id, tien_to) = match phan_giai_buoc(snap, &snap_rs, &b.model) {
+        let (mod_id, tien_to, model) = match phan_giai_buoc(snap, &snap_rs, &b.model) {
             Ok(kq) => kq,
             Err(code) => {
                 ly_do.push(format!("bước {so_buoc}: {code}"));
                 continue;
             }
         };
+        // Không loại bước chỉ vì model vắng trong sổ: sổ thiếu alias/combo-code
+        // vẫn chạy được; «model_khong_co» chỉ là nhãn báo lúc lưu trong bo_qua.
         if let Some((cung_cap, _)) = snap.kha_nang_module(&mod_id) {
             let co_refs: Vec<&str> = cung_cap.iter().map(String::as_str).collect();
             if kiem_kha_nang(&co_refs, &mod_id, viec.ten, &[viec.ma]).is_err() {
@@ -1847,6 +1983,7 @@ pub(super) async fn chay_buoc(
             }
         }
         hop_le.push(BuocUngVien {
+            model_chay: model,
             module: mod_id,
             tien_to,
             model: b.model.clone(),
@@ -1878,7 +2015,11 @@ pub(super) async fn chay_buoc(
 
     let x_user = headers.get("x-user").and_then(|v| v.to_str().ok());
     // Lượt phụ của combo code (tên có «#») mỗi lần một nội dung: dính phiên chỉ đẩy phiên của người khác ra.
-    let khoa_phien = if ten.contains('#') { None } else { BoDinhPhien::lay_khoa_phien(&than, x_user) };
+    let khoa_phien = if ten.contains('#') {
+        None
+    } else {
+        khoa_phien_theo_chu_the(BoDinhPhien::lay_khoa_phien(&than, x_user), headers)
+    };
     let cb_state = &state.quan_tri.combo;
 
     // Xếp thứ tự: tốt (kèm bước dính lên đầu) → hạ bậc → cầu chì mở/đang thăm dò.
@@ -1955,46 +2096,56 @@ pub(super) async fn chay_buoc(
         idx += 1_usize;
 
         let mut tham_do_guard: Option<GiuThamDo<'_>> = None;
-        if !b.cuoi {
-            let kq_chiem =
-                giu(&cb_state.cau_chi).chiem(&b.module, viec.ma, Instant::now(), nghi_giay);
-            match kq_chiem {
-                None => {
+        // Mọi bước đều phải chiếm cầu chì ngay trước khi gọi, kể cả bước xếp
+        // cuối vì đang mở hoặc đang có lượt thăm dò khác chạy.
+        let kq_chiem =
+            giu(&cb_state.cau_chi).chiem(&b.module, viec.ma, Instant::now(), nghi_giay);
+        match kq_chiem {
+            None => {
+                if !b.cuoi {
                     b.cuoi = true;
                     hang.push(b);
-                    continue;
+                } else if idx >= hang.len() && loi_cuoi.is_none() && loi_400.is_none() {
+                    return loi_khong_con_buoc(ten, &ly_do, viec);
                 }
-                Some((kind, vua_nua_mo)) => {
-                    if kind == "tham_do" {
-                        tham_do_guard = Some(GiuThamDo::moi(
-                            &cb_state.cau_chi,
-                            b.module.clone(),
-                            viec.ma,
-                        ));
-                    }
-                    if vua_nua_mo {
-                        ghi_log_combo(
-                            state,
-                            "thong_tin",
-                            &format!("Cầu chì NỬA MỞ cho ({}, {})", b.module, viec.ma),
-                            &[
-                                ("module", Value::String(b.module.clone())),
-                                ("viec", Value::String(viec.ma.to_string())),
-                            ],
-                        );
-                    }
+                continue;
+            }
+            Some((kind, vua_nua_mo)) => {
+                if kind == "tham_do" {
+                    tham_do_guard = Some(GiuThamDo::moi(
+                        &cb_state.cau_chi,
+                        b.module.clone(),
+                        viec.ma,
+                    ));
+                }
+                if vua_nua_mo {
+                    ghi_log_combo(
+                        state,
+                        "thong_tin",
+                        &format!("Cầu chì NỬA MỞ cho ({}, {})", b.module, viec.ma),
+                        &[
+                            ("module", Value::String(b.module.clone())),
+                            ("viec", Value::String(viec.ma.to_string())),
+                        ],
+                    );
                 }
             }
         }
 
-        if da_thu > 0_usize && Instant::now() >= han {
+        if da_het_han(han) {
             return loi_het_gio(ten, toi_da);
         }
         da_thu += 1_usize;
         let bat_dau_buoc = Instant::now();
+        // Còn bước phía sau thì bước này chỉ chờ nửa thời gian còn lại, để AI treo không ăn hết hạn chung.
+        let han_buoc = if idx < hang.len() {
+            bat_dau_buoc + han.saturating_duration_since(bat_dau_buoc) / 2
+        } else {
+            han
+        };
 
         let kq_thu =
-            thu_mot_buoc(state, snap, ten, &b, &than, stream, han, thu_lai_nhanh, viec).await;
+            Box::pin(thu_mot_buoc(state, snap, ten, &b, &than, stream, han_buoc, thu_lai_nhanh, viec)).await;
 
         let (ma, resp_headers, resp_body) = match kq_thu {
             KetQuaThu::HetGio => {
@@ -2005,7 +2156,11 @@ pub(super) async fn chay_buoc(
                     &b.module,
                     viec.ma,
                     504_u16,
-                    "quá trần thời gian tổng của combo",
+                    if Instant::now() < han {
+                        "quá phần thời gian của bước"
+                    } else {
+                        "quá trần thời gian tổng của combo"
+                    },
                     false,
                     nguong,
                     Instant::now(),
@@ -2025,6 +2180,10 @@ pub(super) async fn chay_buoc(
                             ("ma", Value::Number(u64::from(ma_mo).into())),
                         ],
                     );
+                }
+                duong.push(format!("{}:504:het_gio_buoc ({:.0}ms)", b.model, bat_dau_buoc.elapsed().as_secs_f64() * 1000.0));
+                if idx < hang.len() && Instant::now() < han {
+                    continue;
                 }
                 return loi_het_gio(ten, toi_da);
             }

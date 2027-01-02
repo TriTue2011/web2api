@@ -4,6 +4,7 @@
 //! Mọi hành động chỉ dành cho quản trị: ảnh camera và khuôn mặt là đồ riêng của cả nhà. Kết quả nhận người không điều khiển gì cả.
 
 use std::collections::BTreeMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -93,6 +94,35 @@ fn ke_nguoi(ds: &[Value]) -> String {
     if chu.is_empty() { "không thấy khuôn mặt nào".into() } else { chu.join(", ") }
 }
 
+fn mo_ta_camera(ds: Result<Vec<String>, String>) -> String {
+    match ds {
+        Err(e) => e,
+        Ok(ds) if ds.is_empty() => "Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into(),
+        Ok(ds) => format!("Các camera chụp được: {}.", ds.join(", ")),
+    }
+}
+
+/// Xếp hàng chờ lượt nhưng chỉ chờ tới hạn: quá hạn mới báo bận, để lượt xem khác không bị từ chối ngay khi bốn lượt đang bận chốc lát.
+async fn lay_luot(cho: &Semaphore, han: Duration) -> Result<tokio::sync::SemaphorePermit<'_>, String> {
+    match tokio::time::timeout(han, cho.acquire()).await {
+        Ok(Ok(giu)) => Ok(giu),
+        _ => Err("Đang có đủ lượt xem ảnh cùng lúc; thử lại sau ít giây.".to_string()),
+    }
+}
+
+/// Lấy ảnh xong mới xếp hàng: lượt quét chỉ bị giữ trong lúc gọi dịch vụ, camera chậm hay ảnh sai không chiếm lượt của lượt đã sẵn sàng.
+async fn lay_anh_roi_quet<A, T, P, PFut, C, CFut>(cho: &Semaphore, han: Duration, lay: P, quet: C) -> Result<T, String>
+where
+    P: FnOnce() -> PFut,
+    PFut: Future<Output = Result<A, String>>,
+    C: FnOnce(A) -> CFut,
+    CFut: Future<Output = Result<T, String>>,
+{
+    let anh = lay().await?;
+    let _giu = lay_luot(cho, han).await?;
+    quet(anh).await
+}
+
 /// So tên không phân biệt hoa thường và dấu tiếng Việt.
 fn khoa_ten(ten: &str) -> String {
     ten.to_lowercase().chars().filter_map(|c| Some(match c {
@@ -148,9 +178,9 @@ impl NhinNha {
     }
 
     async fn cac_camera(&self) -> String {
-        let co = self.camera_chup_duoc().await.unwrap_or_default();
-        let ds: Vec<String> = co.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect();
-        if ds.is_empty() { "Chưa có camera nào chụp được: cài module Camera nhà và bật «cho AI xem».".into() } else { format!("Các camera chụp được: {}.", ds.join(", ")) }
+        // Đọc hỏng khác với chưa có camera: không khuyên cài module khi lỗi nằm ở việc đọc danh sách.
+        let ds = self.camera_chup_duoc().await.map(|co| co.iter().map(|m| format!("{} ({})", m["id"].as_str().unwrap_or(""), m["ten"].as_str().unwrap_or(""))).collect());
+        mo_ta_camera(ds)
     }
 
     /// Ảnh người dùng gửi, hoặc chụp ngay từ camera của nhà.
@@ -178,15 +208,23 @@ impl NhinNha {
     }
 
     async fn quet(&self, ts: &Map<String, Value>, nhan_mat: bool) -> Result<(Value, String), String> {
-        let _giu = self.cho.acquire().await.map_err(|_| "đã dừng")?;
-        let anh = tokio::time::timeout(HET_GIO, self.lay_anh(ts)).await.map_err(|_| "Quá hạn lấy ảnh.")??;
-        // Lấy mốc khi đã nhận ảnh, trước khi quét.
-        let luc = ghi_iso_utc_secs(unix_now_secs());
-        let than = json!({"anh_b64": anh, "nhan_mat": nhan_mat});
-        let v = self.dich_vu.goi_tho(Method::POST, "/quet", cach_goi_noi_bo(HET_GIO, 4 * 1024 * 1024), |yc| yc.json(&than)).await.map_err(|e| {
-            if e.contains("anh_sai") { "Dịch vụ không đọc được ảnh này.".into() } else { e }
-        })?.json();
-        if v["vat_the"].is_array() && v["mat"].is_array() { Ok((v, luc)) } else { Err("Dịch vụ nhìn trả lời không đúng khuôn.".into()) }
+        lay_anh_roi_quet(
+            &self.cho,
+            HET_GIO,
+            || async {
+                let anh = tokio::time::timeout(HET_GIO, self.lay_anh(ts)).await.map_err(|_| "Quá hạn lấy ảnh.")??;
+                // Lấy mốc khi đã nhận ảnh, trước khi quét.
+                Ok::<_, String>((anh, ghi_iso_utc_secs(unix_now_secs())))
+            },
+            |(anh, luc)| async move {
+                let than = json!({"anh_b64": anh, "nhan_mat": nhan_mat});
+                let v = self.dich_vu.goi_tho(Method::POST, "/quet", cach_goi_noi_bo(HET_GIO, 4 * 1024 * 1024), |yc| yc.json(&than)).await.map_err(|e| {
+                    if e.contains("anh_sai") { "Dịch vụ không đọc được ảnh này.".into() } else { e }
+                })?.json();
+                if v["vat_the"].is_array() && v["mat"].is_array() { Ok::<_, String>((v, luc)) } else { Err("Dịch vụ nhìn trả lời không đúng khuôn.".into()) }
+            },
+        )
+        .await
     }
 
     async fn mat_trong_anh(&self, ts: &Map<String, Value>) -> Result<(Vec<Mat>, String), String> {
@@ -258,8 +296,19 @@ impl NhinNha {
         ra.extend(c);
         ra.extend(d);
         ra.sort_by_key(|m| m.0);
-        let ra: Vec<Value> = ra.into_iter().map(|m| m.1).collect();
-        Ok(json!({"ok": true, "camera": ra, "rieng_tu": true, "nguon_ngoai": true}))
+        Self::ket_qua_tim(ra.into_iter().map(|m| m.1).collect())
+    }
+
+    fn ket_qua_tim(ra: Vec<Value>) -> Result<Value, String> {
+        let duoc = ra.iter().filter(|m| m["ok"] == true).count();
+        if duoc == 0 {
+            return Err("Không xem được camera nào.".into());
+        }
+        let mut v = json!({"ok": true, "camera": ra, "rieng_tu": true, "nguon_ngoai": true});
+        if duoc < ra.len() {
+            v["khong_day_du"] = json!(true);
+        }
+        Ok(v)
     }
 
     async fn lam(&self, viec: &str, ts: &Map<String, Value>) -> Result<Value, String> {
@@ -308,6 +357,74 @@ impl NhinNha {
             }),
             _ => Err("Thiết bị này không có hành động đó.".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tim_nguoi_phan_biet_khong_xem_duoc_va_khong_thay_nguoi() {
+        let hong = json!({"camera": "gia.hong", "ok": false, "loi": "không xem được"});
+        let tot = json!({"camera": "gia.tot", "ok": true, "mat": []});
+        assert!(NhinNha::ket_qua_tim(vec![hong.clone(), hong.clone()]).is_err());
+        let v = NhinNha::ket_qua_tim(vec![hong.clone(), tot.clone()]).expect("xem được một camera");
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["khong_day_du"], true);
+        assert_eq!(v["camera"], json!([hong, tot]));
+        let v = NhinNha::ket_qua_tim(vec![tot]).expect("xem được hết");
+        assert_eq!(v["ok"], true);
+        assert!(v.get("khong_day_du").is_none());
+    }
+
+    #[test]
+    fn loi_doc_camera_khong_bien_thanh_chua_co_camera() {
+        assert_eq!(mo_ta_camera(Err("Không đọc được danh sách camera.".into())), "Không đọc được danh sách camera.");
+        assert!(mo_ta_camera(Ok(Vec::new())).contains("Chưa có camera"));
+        assert!(mo_ta_camera(Ok(vec!["cam.cong (Cổng)".into()])).contains("cam.cong"));
+    }
+
+    #[tokio::test]
+    async fn het_luot_xem_anh_thi_xep_hang_co_han_roi_moi_bao_ban() {
+        let cho = Semaphore::new(1);
+        let giu = lay_luot(&cho, Duration::from_secs(1)).await.expect("lượt đầu");
+        // Chờ quá hạn ngắn mà lượt chưa được nhả thì mới báo bận.
+        assert_eq!(
+            lay_luot(&cho, Duration::from_millis(10)).await.unwrap_err(),
+            "Đang có đủ lượt xem ảnh cùng lúc; thử lại sau ít giây."
+        );
+        // Lượt đang giữ được nhả kịp trong hạn chờ thì lượt xếp hàng chạy tiếp.
+        let nha = async {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            drop(giu);
+        };
+        let ((), luot) = tokio::join!(nha, lay_luot(&cho, Duration::from_secs(1)));
+        assert!(luot.is_ok());
+    }
+
+    #[tokio::test]
+    async fn lay_anh_xong_moi_xep_hang_luot_quet() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let cho = Semaphore::new(1);
+        let giu = lay_luot(&cho, Duration::from_secs(1)).await.expect("lượt đầu");
+        let da_lay = Arc::new(AtomicBool::new(false));
+        let danh_dau = da_lay.clone();
+        let viec = lay_anh_roi_quet(
+            &cho,
+            Duration::from_secs(1),
+            || async move {
+                danh_dau.store(true, Ordering::SeqCst);
+                Ok::<_, String>(())
+            },
+            |()| async { Ok::<_, String>(7) },
+        );
+        tokio::pin!(viec);
+        // Lượt quét đang bị giữ mà phần lấy ảnh vẫn chạy xong, chỉ phần quét phải chờ.
+        assert!(tokio::time::timeout(Duration::from_millis(10), &mut viec).await.is_err());
+        assert!(da_lay.load(Ordering::SeqCst), "lấy ảnh không chờ lượt quét");
+        drop(giu);
+        assert_eq!(viec.await.expect("quét xong"), 7);
     }
 }
 

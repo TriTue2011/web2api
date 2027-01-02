@@ -356,6 +356,18 @@ struct BanGhiDungCuoiCho {
     lan_ghi_cuoi: Option<Instant>,
 }
 
+impl BanGhiDungCuoiCho {
+    fn lay_dot(&mut self, bay_gio: Instant, chu_ky: Duration) -> Option<(u64, i64)> {
+        if self.so_luot_cho == 0_u64
+            || self.lan_ghi_cuoi.is_some_and(|t| bay_gio.duration_since(t) < chu_ky)
+        {
+            return None;
+        }
+        self.lan_ghi_cuoi = Some(bay_gio);
+        Some((std::mem::take(&mut self.so_luot_cho), self.dung_cuoi_secs))
+    }
+}
+
 /// Trạng thái chạy trong bộ nhớ của cổng MCP.
 #[derive(Default)]
 pub struct TrangThaiMcp {
@@ -427,20 +439,32 @@ impl TrangThaiMcp {
             }
         }
         let entry = map.entry(khoa_id.to_owned()).or_default();
-        let dung_cuoi = entry.dung_cuoi_secs.max(bay_gio_secs);
-        if entry
-            .lan_ghi_cuoi
-            .is_none_or(|t| bay_gio_mono.duration_since(t) >= chu_ky)
-        {
-            entry.lan_ghi_cuoi = Some(bay_gio_mono);
-            let so_luot = entry.so_luot_cho.saturating_add(1_u64);
-            entry.so_luot_cho = 0_u64;
+        let dung_cuoi_cu = entry.dung_cuoi_secs;
+        entry.so_luot_cho = entry.so_luot_cho.saturating_add(1_u64);
+        entry.dung_cuoi_secs = dung_cuoi_cu.max(bay_gio_secs);
+        let dot = entry.lay_dot(bay_gio_mono, chu_ky);
+        if dot.is_some() {
             // Giữ mốc cũ nếu lượt lấy đợt bị từ chối khi kiểm lại khoá.
-            Some((so_luot, dung_cuoi))
-        } else {
-            entry.so_luot_cho = entry.so_luot_cho.saturating_add(1_u64);
-            entry.dung_cuoi_secs = dung_cuoi;
-            None
+            entry.dung_cuoi_secs = dung_cuoi_cu;
+        }
+        dot
+    }
+
+    fn ghi_cac_dot_cho(&self, state: &AppState, chu_ky: Duration) {
+        let (the_he, cac_dot) = {
+            let mut map = khoa_mutex(&self.dung_cuoi_gop);
+            let the_he = state.xac_thuc_web.the_he_khoa_khach();
+            let bay_gio = Instant::now();
+            let cac_dot: Vec<_> = map.iter_mut().filter_map(|(id, muc)| {
+                muc.lay_dot(bay_gio, chu_ky).map(|(so, moc)| (id.clone(), so, moc))
+            }).collect();
+            (the_he, cac_dot)
+        };
+        // Không giữ mutex bộ đếm trong lúc ghi kho.
+        for (id, so, moc) in cac_dot {
+            if !crate::api_khoa_phien::ghi_nhan_su_dung_khoa_khach(state, &id, so, moc, the_he) {
+                self.hoan_tra_dung_cuoi_khi_loi(state, &id, so, moc, the_he);
+            }
         }
     }
 
@@ -482,10 +506,51 @@ fn khoa_mutex<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Luồng ghi sống cùng các bản sao của tuyến MCP.
+struct GhiDungCuoi {
+    dung: std::sync::mpsc::Sender<()>,
+    luong: Option<std::thread::JoinHandle<()>>,
+}
+
+impl GhiDungCuoi {
+    fn moi(state: AppState) -> Self {
+        let (dung, cho_dung) = std::sync::mpsc::channel();
+        let luong = std::thread::spawn(move || {
+            let chu_ky = Duration::from_secs(CHU_KY_GHI_DUNG_CUOI_GIAY);
+            while matches!(
+                cho_dung.recv_timeout(Duration::from_secs(1_u64)),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            ) {
+                state.cong_mcp.ghi_cac_dot_cho(&state, chu_ky);
+            }
+            state.cong_mcp.ghi_cac_dot_cho(&state, Duration::ZERO);
+        });
+        Self { dung, luong: Some(luong) }
+    }
+}
+
+impl Drop for GhiDungCuoi {
+    fn drop(&mut self) {
+        let _ = self.dung.send(());
+        if let Some(luong) = self.luong.take() {
+            let _ = luong.join();
+        }
+    }
+}
+
 pub fn tao_router() -> Router<AppState> {
+    let ghi = Arc::new(std::sync::OnceLock::new());
     Router::new().route(
         "/mcp",
-        post(mcp_post)
+        post(move |State(state): State<AppState>, req: Request| {
+            let ghi = Arc::clone(&ghi);
+            async move {
+                if state.cau_hinh.mcp_bat {
+                    ghi.get_or_init(|| GhiDungCuoi::moi(state.clone()));
+                }
+                mcp_post(State(state), req).await
+            }
+        })
             .get(phuong_thuc_khong_ho_tro)
             .delete(phuong_thuc_khong_ho_tro)
             .put(phuong_thuc_khong_ho_tro)

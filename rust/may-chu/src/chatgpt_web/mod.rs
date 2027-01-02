@@ -451,6 +451,7 @@ impl ChatGptWeb {
         let Some(me) = self.tu_than.upgrade() else { return };
         tokio::spawn(async move {
             let ds = me.khoa_tt().ds.clone();
+            let da_hoi: Vec<String> = ds.iter().map(|t| t.khoa.clone()).collect();
             let (mut du, mut gui_duoc, co_tk) = (true, false, !ds.is_empty());
             for t in ds {
                 if let Some(bat) = me.tat_bo_nho(&t.khoa).await
@@ -481,7 +482,9 @@ impl ChatGptWeb {
                 du &= gui_duoc;
             }
             let mut tt = me.khoa_tt();
-            tt.hoi_lai_luc = bay_gio() + if du { LAM_MOI_GIAY } else { LAM_MOI_KHI_HONG_GIAY };
+            // Tài khoản thêm vào hay đổi phiên trong lúc đang hỏi thì chưa có danh sách model: lượt kế hỏi ngay, không đợi nửa giờ.
+            let co_moi = tt.ds.iter().any(|t| !da_hoi.contains(&t.khoa));
+            tt.hoi_lai_luc = if co_moi { 0 } else { bay_gio() + if du { LAM_MOI_GIAY } else { LAM_MOI_KHI_HONG_GIAY } };
             (tt.dang_hoi, tt.gui_duoc) = (false, gui_duoc);
         });
     }
@@ -576,6 +579,7 @@ impl NhaCungCapChat for ChatGptWeb {
             id: format!("{TIEN_TO}/{id}"),
             nhan: Some(nhan.into()),
             kha_nang: kn.iter().map(|k| (*k).to_string()).collect(),
+            muc: vec![],
         };
         let mut ra = vec![m("transcribe", "Giọng nói thành chữ", &[NGHE])];
         if tt.gui_duoc {

@@ -527,11 +527,13 @@ class KenhNoi8086:
         """PCM16 LE mono 16 kHz. Ghi vào bộ mã hoá; nhịp thời gian thực do luồng gửi giữ
         (ống đầy thì lệnh ghi tự chờ)."""
         if self._loi is not None:
+            self.dong(cho=False)
             raise LoiLoa(f"camera thôi nhận tiếng cổng 8086 ({str(self._loi)[:80]})")
         try:
             self._ff.stdin.write(pcm)
             self._ff.stdin.flush()
         except (BrokenPipeError, ValueError) as exc:
+            self.dong(cho=False)
             if self._loi is not None:        # ffmpeg bị tắt vì camera thôi nhận — nói đúng nguyên nhân
                 raise LoiLoa(f"camera thôi nhận tiếng cổng 8086 ({str(self._loi)[:80]})") from exc
             raise LoiLoa(f"bộ mã hoá tiếng dừng giữa chừng ({str(exc)[:80]})") from exc
@@ -539,6 +541,7 @@ class KenhNoi8086:
     def dong(self, cho: bool = True) -> None:
         """Hết tiếng: chờ gửi nốt các khung (đúng nhịp) rồi đóng kết nối."""
         ff, self._ff = self._ff, None
+        chua_xong = False
         if ff is not None:
             try:
                 ff.stdin.close()
@@ -547,11 +550,14 @@ class KenhNoi8086:
             for t in self._luong:
                 if t.name == "loa-cam-8086-gui" and cho:
                     t.join(TOI_DA_GIAY)
+                    chua_xong = t.is_alive()
             if cho:
                 time.sleep(_DUOI_GIAY)
-            if ff.poll() is None:
+            try:
+                ma = ff.wait(timeout=3 if cho and not chua_xong else 0)
+            except subprocess.TimeoutExpired:
                 ff.kill()
-            ff.wait()
+                ma = ff.wait()
         self._dung.set()
         if self.s is not None:
             try:
@@ -563,6 +569,13 @@ class KenhNoi8086:
         for t in self._luong:
             if t is not threading.current_thread():
                 t.join(2)
+        if cho and ff is not None:
+            if self._loi is not None:
+                raise LoiLoa("camera thôi nhận tiếng cổng 8086") from self._loi
+            if chua_xong:
+                raise LoiLoa("chưa gửi hết tiếng cổng 8086")
+            if ma:
+                raise LoiLoa("bộ mã hoá tiếng dừng giữa chừng")
 
 
 # ── EZVIZ / Hikvision: HCNetSDK cổng 8000 ─────────────────────────────────────
@@ -620,6 +633,8 @@ class _TroGiupHik:
             [sys.executable, str(_HIK_NOI), ip, str(cong), user],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env)
         self._du = b""
+        self._khoa_gui = threading.Lock()
+        self.loi_dong = ""
         self.ranh_tu = time.monotonic()
         # Thu dọn ngay khi tiến trình con tự thoát vì ngồi yên (không để <defunct>).
         threading.Thread(target=self.p.wait, name="loa-cam-hik-don", daemon=True).start()
@@ -663,8 +678,9 @@ class _TroGiupHik:
 
     def gui(self, b: bytes) -> None:
         try:
-            self.p.stdin.write(b)
-            self.p.stdin.flush()
+            with self._khoa_gui:
+                self.p.stdin.write(b)
+                self.p.stdin.flush()
         except (OSError, ValueError) as exc:
             raise LoiLoa(f"HCNetSDK dừng giữa chừng ({str(exc)[:80]})") from exc
 
@@ -683,23 +699,35 @@ class _TroGiupHik:
             time.sleep(0.3)
 
     def dong_kenh(self, cho: float) -> bool:
-        """Báo hết tiếng; nó phát nốt phần đệm rồi đóng kênh. False = không đáp kịp."""
+        """Báo hết tiếng; giữ lỗi đầu tiên trong lúc chờ xác nhận đóng."""
+        self.loi_dong = ""
         try:
             self.gui(_HIK_DONG_KENH)
         except LoiLoa:
             return False
         het = time.monotonic() + cho
         while (dong := self._doc(max(0.0, het - time.monotonic()))).startswith("LOI"):
-            pass                          # báo lỗi giữa lượt chưa ai đọc (lượt đã dừng vì nó) — bỏ qua, chờ DONG
+            if not self.loi_dong:
+                self.loi_dong = dong.removeprefix("LOI ")
         xong = dong == "DONG"
         self.ranh_tu = time.monotonic()
         return xong
 
     def close(self) -> None:
+        khoa = getattr(self, "_khoa_gui", None)
+        if khoa is not None and not khoa.acquire(blocking=False):
+            # Luồng gửi đang kẹt ghi vì tiến trình ngừng đọc: đóng stdin sẽ chờ khoá
+            # ghi ấy mãi, nên giết tiến trình trước để thao tác ghi hỏng và nhả khoá.
+            self.p.kill()
+            khoa.acquire()
         try:
-            self.p.stdin.close()
-        except OSError:
-            pass
+            try:
+                self.p.stdin.close()
+            except OSError:
+                pass
+        finally:
+            if khoa is not None:
+                khoa.release()
         try:
             self.p.wait(3)
         except subprocess.TimeoutExpired:
@@ -733,6 +761,7 @@ class KenhHik:
         self._t_dau: float | None = None
         self._da_ghi = 0.0
         self._loi: BaseException | None = None
+        self._khoa_ghi = threading.Lock()
         ra = (["-c:a", "aac", "-b:a", "32k", "-f", "adts"] if tg.ma == "AAC" else
               ["-c:a", "pcm_mulaw" if tg.ma == "G711U" else "pcm_alaw",
                "-f", "mulaw" if tg.ma == "G711U" else "alaw"])
@@ -780,30 +809,88 @@ class KenhHik:
         if self._t_dau is None:
             self._t_dau = time.monotonic()
         try:
-            self._ff.stdin.write(pcm)
-            self._ff.stdin.flush()
+            with self._khoa_ghi:
+                self._ff.stdin.write(pcm)
+                self._ff.stdin.flush()
         except (BrokenPipeError, ValueError) as exc:
             raise LoiLoa(f"bộ mã hoá tiếng dừng giữa chừng ({str(exc)[:80]})") from exc
         self._da_ghi += len(pcm) / (2 * self.tan_so)
 
     def dong(self, cho: bool = True) -> None:
+        """Đọc hết tiếng chưa có nghĩa là ffmpeg đã thoát.
+
+        >>> from io import BytesIO
+        >>> from unittest.mock import Mock, patch
+        >>> tg = Mock(ma="G711U", tan_so=8000, loi_dong="")
+        >>> tg.loi_giua_luot.return_value = ""
+        >>> tg.dong_kenh.return_value = True
+        >>> ff = Mock(stdin=BytesIO(), stdout=BytesIO(bytes(160)))
+        >>> ff.poll.return_value = None
+        >>> ff.wait.side_effect = lambda timeout=None: -1 if ff.kill.called else 0
+        >>> with patch("subprocess.Popen", return_value=ff):
+        ...     kenh = KenhHik("camera.invalid", tg)
+        ...     kenh.phat_pcm(bytes(320))
+        ...     kenh.dong()
+        >>> tg.gui.assert_called_once_with(struct.pack(">I", 160) + bytes(160))
+        >>> tg.dong_kenh.assert_called_once()
+        >>> ff.kill.assert_not_called()
+        """
         ff, self._ff = self._ff, None
         if ff is None:
             return
-        try:
-            ff.stdin.close()
-        except OSError:
-            pass
-        self._luong.join(TOI_DA_GIAY if cho else 2)
-        if ff.poll() is None:
-            ff.kill()
-        ff.wait()
-        con = (self._t_dau or 0.0) + self._da_ghi - time.monotonic()
-        if not self.tg.dong_kenh(max(0.0, con) + 5.0):
-            # Không đáp → bỏ tiến trình này, lượt sau đăng nhập lại.
+        khoa_ghi = getattr(self, "_khoa_ghi", None)
+        ghi_ket = khoa_ghi is not None and not khoa_ghi.acquire(timeout=1 if cho else 0)
+        if ghi_ket:
+            # Trợ giúp ngừng đọc làm đầy các ống, luồng rút đang kẹt ghi PCM vào bộ mã
+            # hoá: đóng stdin sẽ chờ khoá ghi ấy mãi. Dừng trợ giúp và bộ mã hoá trước
+            # để cả hai thao tác ghi kẹt hỏng, không gửi lệnh đóng qua ống đang nghẽn.
             if _hik.get(self.ip) is self.tg:
                 _hik.pop(self.ip, None)
             self.tg.close()
+            ff.kill()
+            ma = ff.wait()
+            self._luong.join(5)
+            chua_xong = True
+            xong = False
+        else:
+            try:
+                ff.stdin.close()
+            except OSError:
+                pass
+            finally:
+                if khoa_ghi is not None:
+                    khoa_ghi.release()
+            self._luong.join(TOI_DA_GIAY if cho else 2)
+            chua_xong = self._luong.is_alive()
+            try:
+                ma = ff.wait(timeout=3 if cho and not chua_xong else 0)
+            except subprocess.TimeoutExpired:
+                ff.kill()
+                ma = ff.wait()
+            con = (self._t_dau or 0.0) + self._da_ghi - time.monotonic()
+            if chua_xong:
+                # Luồng gửi kẹt ở pipe: dừng trợ giúp trước, bỏ khỏi _hik, không gửi lệnh đóng nữa.
+                if _hik.get(self.ip) is self.tg:
+                    _hik.pop(self.ip, None)
+                self.tg.close()
+                self._luong.join(5)
+                xong = False
+            else:
+                xong = self.tg.dong_kenh(max(0.0, con) + 5.0)
+            if not xong:
+                # Không đáp → bỏ tiến trình này, lượt sau đăng nhập lại.
+                if _hik.get(self.ip) is self.tg:
+                    _hik.pop(self.ip, None)
+                self.tg.close()
+        if cho:
+            if self._loi is not None:
+                raise LoiLoa("tiến trình HCNetSDK thôi nhận tiếng") from self._loi
+            if getattr(self.tg, "loi_dong", ""):
+                raise LoiLoa(self.tg.loi_dong)
+            if not xong:
+                raise LoiLoa("HCNetSDK không xác nhận đóng kênh")
+            if chua_xong or ma:
+                raise LoiLoa("bộ mã hoá tiếng dừng giữa chừng")
 
 
 def _mo_hik(ip: str, user: str, mk: str) -> KenhHik:
@@ -829,8 +916,12 @@ def mo_kenh(ip: str, user: str, mk: str, kieu: str = "") -> KenhNoi | KenhNoi808
         try:
             return KenhNoi8086(ip, user, mk).__enter__()
         except (LoiLoa, OSError) as exc:
+            # Chỉ nhớ lùi cổng khi 37777 mở được thật: lỗi 8086 thoáng qua
+            # mà 37777 cũng hỏng thì lượt sau vẫn thử lại 8086.
+            kenh = KenhNoi(ip, user, mk).__enter__()
             _lui_37777[ip] = time.monotonic() + _LUI_37777_GIAY
             logger.warning({"event": "loa_camera_lui_37777", "ip": ip, "loi": str(exc)[:160]})
+            return kenh
     return KenhNoi(ip, user, mk).__enter__()
 
 
@@ -841,6 +932,40 @@ def _tu_url(url: str) -> tuple[str, str, str] | None:
     if u.scheme.lower() != "rtsp" or not u.hostname:
         return None
     return u.hostname, unquote(u.username or ""), unquote(u.password or "")
+
+
+def mo_go2rtc(cam: dict[str, Any], req, timeout: float):
+    """HTTPS giữ tên gốc cho Host và chứng chỉ, chỉ ghim IP khi nối TCP."""
+    import http.client
+    import urllib.request
+
+    if req.type != "https" or not cam.get("_base_ghim"):
+        return urllib.request.urlopen(req, timeout=timeout)
+    ghim = urlsplit(cam["_base_ghim"])
+    goc = urlsplit(cam["base"])
+    if goc.hostname == ghim.hostname:
+        return urllib.request.urlopen(req, timeout=timeout)
+
+    def ket_noi(host, **tham_so):
+        noi = http.client.HTTPSConnection(host, **tham_so)
+        noi._create_connection = lambda dia_chi, *args, **kwargs: socket.create_connection(
+            (ghim.hostname, dia_chi[1]), *args, **kwargs)
+        return noi
+
+    class HTTPSGhim(urllib.request.HTTPSHandler):
+        def https_open(self, req):
+            return self.do_open(ket_noi, req)
+
+    class CungNguon(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            dich = urlsplit(newurl)
+            if dich.scheme != "https" or (dich.hostname, dich.port or 443) != (goc.hostname, goc.port or 443):
+                return None
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    req.full_url = urlsplit(req.full_url)._replace(netloc=goc.netloc).geturl()
+    mo = urllib.request.build_opener(urllib.request.ProxyHandler({}), HTTPSGhim(), CungNguon())
+    return mo.open(req, timeout=timeout)
 
 
 def dia_chi(cam: dict[str, Any]) -> tuple[str, str, str]:
@@ -863,7 +988,7 @@ def dia_chi(cam: dict[str, Any]) -> tuple[str, str, str]:
         mkhau = f"{cam['username']}:{cam.get('password') or ''}"
         req.add_header("Authorization", "Basic " + base64.b64encode(mkhau.encode()).decode())
     try:
-        with urllib.request.urlopen(req, timeout=HET_GIO) as r:  # noqa: S310 — base do quản trị khai, đã qua kiểm tu_xa ở module
+        with mo_go2rtc(cam, req, HET_GIO) as r:
             nguon = json.loads(r.read().decode("utf-8", "replace")).get("producers") or []
     except Exception as exc:
         raise LoiLoa(f"không hỏi được go2rtc về camera ({str(exc)[:100]})") from exc
@@ -876,12 +1001,14 @@ def dia_chi(cam: dict[str, Any]) -> tuple[str, str, str]:
 
 # ── Chuyển âm thanh ──────────────────────────────────────────────────────────
 
-def pcm_mono(am_thanh: bytes, tan_so: int) -> bytes:
+def pcm_mono(am_thanh: bytes, tan_so: int, *, do_giay: bool = False) -> bytes:
     """Âm thanh bất kỳ (WAV, MP3…) → PCM16 mono ``tan_so``, bằng ffmpeg."""
+    # Khi đo, đọc qua trần để phân biệt vừa đủ với bị cắt.
+    gioi_han = TOI_DA_GIAY + 1 if do_giay else TOI_DA_GIAY
     try:
         p = subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", "pipe:0",
-             "-ac", "1", "-ar", str(int(tan_so)), "-f", "s16le", "-t", str(TOI_DA_GIAY), "pipe:1"],
+             "-ac", "1", "-ar", str(int(tan_so)), "-f", "s16le", "-t", str(gioi_han), "pipe:1"],
             input=am_thanh, capture_output=True, timeout=60)
     except FileNotFoundError as exc:
         raise LoiLoa("máy chủ thiếu ffmpeg nên chưa đổi được âm thanh") from exc
@@ -961,10 +1088,12 @@ def phat_gioi_han(ten: str, am_thanh: bytes, toi_da_giay: float) -> dict[str, An
     phát âm thanh vào nhà phải có giới hạn thời lượng — dịch vụ phụ tự đo bằng
     cách đổi sang PCM 16 kHz trước; phát thật đổi lại một lần nữa, chấp nhận
     tốn thêm một lượt ffmpeg vì lượt phát vốn tính bằng giây thật)."""
-    pcm = pcm_mono(am_thanh, _TAN_SO_HTTP)
+    pcm = pcm_mono(am_thanh, _TAN_SO_HTTP, do_giay=True)
     giay = len(pcm) / (2 * _TAN_SO_HTTP)
-    if giay > float(toi_da_giay):
-        raise LoiLoa(f"âm thanh dài {giay:.1f} giây — vượt trần {float(toi_da_giay):.0f} giây cho phép.")
+    tran = min(float(toi_da_giay), TOI_DA_GIAY)
+    if giay > tran:
+        it_nhat = "ít nhất " if giay >= TOI_DA_GIAY + 1 else ""
+        raise LoiLoa(f"âm thanh dài {it_nhat}{giay:.1f} giây — vượt trần {tran:.0f} giây cho phép.")
     return phat(ten, am_thanh)
 
 
@@ -1021,12 +1150,13 @@ class PhatLuong:
             self._ff = subprocess.Popen(
                 lenh_doi_luong(rate, channels, self._kenh.tan_so),
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            self.giay = 0.0
+            self._loi: BaseException | None = None
+            self._luong = threading.Thread(target=self._rut, name="loa-cam-luong", daemon=True)
+            self._luong.start()
         except BaseException:
             self._dong()
             raise
-        self.giay = 0.0
-        self._luong = threading.Thread(target=self._rut, name="loa-cam-luong", daemon=True)
-        self._luong.start()
 
     def _rut(self) -> None:
         du = b""
@@ -1046,38 +1176,71 @@ class PhatLuong:
                 self._kenh.phat_pcm(du)
                 self.giay += len(du) / (2 * tan_so)
         except (OSError, ValueError, LoiLoa) as exc:
+            self._loi = exc
             logger.warning({"event": "loa_camera_luong_hong", "camera": self.ten,
-                            "loi": str(exc)[:120]})
-            # Không thoát lặng: không ai rút ffmpeg nữa → ống đầy → ``them`` kẹt ở stdin.write. Tắt nó để ``them``
-            # gặp ống vỡ và bỏ qua — cùng lớp lỗi KenhNoi8086._gui.
+                            "loi": type(exc).__name__})
+            # Tắt ffmpeg để đánh thức ``them`` nếu đang kẹt ở ống ghi.
             if self._ff.poll() is None:
                 self._ff.kill()
 
     def them(self, pcm: bytes) -> None:
+        if self._loi is not None:
+            raise LoiLoa("camera thôi nhận tiếng giữa lượt") from self._loi
         try:
             self._ff.stdin.write(pcm)
-        except (BrokenPipeError, ValueError):
-            pass
+        except (OSError, ValueError) as exc:
+            raise LoiLoa("camera thôi nhận tiếng giữa lượt") from (self._loi or exc)
 
     def xong(self, cho: float = TOI_DA_GIAY) -> float:
         """Hết tiếng: chờ phát nốt rồi đóng. Trả số giây đã phát."""
         try:
-            self._ff.stdin.close()
-        except OSError:
-            pass
-        self._luong.join(cho)
-        self._dong()
+            try:
+                self._ff.stdin.close()
+            except OSError:
+                pass
+            self._luong.join(cho)
+            if self._loi is not None:
+                raise LoiLoa("camera thôi nhận tiếng giữa lượt") from self._loi
+            if self._luong.is_alive():
+                raise LoiLoa("chưa gửi hết tiếng tới camera")
+        finally:
+            # Đã rút hết tiếng thì ffmpeg tự thoát ngay; đang kẹt thì dừng luôn, không giữ khoá camera chờ nó.
+            self._dong(0 if self._luong.is_alive() else 5)
+        if self._ma_ff:
+            raise LoiLoa("bộ chuyển đổi tiếng dừng giữa chừng")
         logger.info({"event": "loa_camera_phat_luong", "camera": self.ten, "giay": round(self.giay, 1)})
         return self.giay
 
-    def _dong(self) -> None:
-        ff = getattr(self, "_ff", None)
-        if ff is not None and ff.poll() is None:
-            ff.kill()
-        kenh = getattr(self, "_kenh", None)
-        if kenh is not None:
-            kenh.dong()
-        if self._giu_khoa:
+    def _dong(self, cho: float = 0) -> None:
+        if not self._giu_khoa:
+            return
+        try:
+            ff = getattr(self, "_ff", None)
+            if ff is not None:
+                try:
+                    self._ma_ff = ff.wait(timeout=cho)
+                except subprocess.TimeoutExpired:
+                    ff.kill()
+                    self._ma_ff = ff.wait()
+            # Luồng gửi phải dừng hẳn rồi mới đóng kênh nó đang dùng.
+            luong = getattr(self, "_luong", None)
+            if luong is not None and luong.is_alive():
+                luong.join(5)
+            ket = luong is not None and luong.is_alive()
+            kenh = getattr(self, "_kenh", None)
+            try:
+                if kenh is not None:
+                    try:
+                        kenh.dong()
+                    except LoiLoa:
+                        if not ket:
+                            raise
+            finally:
+                # Đóng kênh dừng các tiến trình mới đánh thức được luồng rút đang kẹt;
+                # chờ nó dừng hẳn rồi mới nhả khoá camera ở finally ngoài.
+                if luong is not None and luong.is_alive():
+                    luong.join(5)
+        finally:
             self._giu_khoa = False
             _het_phat(self.ten)
             self._khoa.release()
@@ -1165,6 +1328,19 @@ class BoDam:
         self.them_pcm(alaw_sang_pcm(alaw))
 
     def them_pcm(self, pcm: bytes) -> None:
+        try:
+            self._them_pcm(pcm)
+        except LoiLoa as exc:
+            self.loi = str(exc)
+            phat, self._phat = self._phat, None
+            if phat is not None:
+                try:
+                    phat.xong()
+                except LoiLoa:
+                    pass
+                self.giay += phat.giay     # hỏng giữa chừng vẫn tính phần đã phát
+
+    def _them_pcm(self, pcm: bytes) -> None:
         pcm = pcm[: len(pcm) // 2 * 2]
         if not pcm:
             return
@@ -1197,4 +1373,7 @@ class BoDam:
         phat, self._phat = self._phat, None
         self._dem, self._im = b"", 0.0
         if phat is not None:
-            self.giay += phat.xong()
+            try:
+                phat.xong()
+            finally:
+                self.giay += phat.giay

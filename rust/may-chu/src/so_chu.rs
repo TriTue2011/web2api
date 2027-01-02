@@ -32,7 +32,7 @@ pub(crate) fn tach_tu(s: &str) -> Vec<String> {
 }
 
 /// Đuôi của từ thuộc đoạn chữ không gõ dấu chữ nào: chưa rõ thanh. Không phải chữ cái hay chữ số nên không lẫn với chữ thật.
-const CHUA_RO: char = '~';
+pub(crate) const CHUA_RO: char = '~';
 
 /// Tách từ GIỮ dấu (chữ thường, dạng dựng sẵn NFC) để chấm điểm. «Đoạn» là một vế giữa hai dấu câu: người ta đổi kiểu gõ ở chỗ ngắt
 /// («Hồ Tây, ha noi»), ít khi giữa vế. Vế không có dấu nào thì mỗi từ mang đuôi [`CHUA_RO`].

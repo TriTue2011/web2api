@@ -360,6 +360,7 @@ class MarionetteGiaSaiHoSo:
 
     def __init__(self, moz_profile: str):
         self.moz_profile = moz_profile
+        self.url = "about:blank"
 
     def ket_noi(self) -> None:
         pass
@@ -372,6 +373,12 @@ class MarionetteGiaSaiHoSo:
 
     def xoa_phien(self) -> None:
         pass
+
+    def url_hien_tai(self) -> str:
+        return self.url
+
+    def dieu_huong(self, url: str) -> None:
+        self.url = url
 
 
 def test_gianh_noi_nham_ho_so_khac_tra_502_va_khong_ban(mt):

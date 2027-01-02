@@ -42,6 +42,8 @@ pub struct ThongTinModel {
     pub id: String,
     pub nhan: Option<String>,
     pub kha_nang: Vec<String>,
+    /// Các mức suy nghĩ model nhận qua `reasoning_effort`; trống là không chọn được mức.
+    pub muc: Vec<String>,
 }
 
 /// Kết quả trả về của một lượt chat qua nhà cung cấp dựng sẵn.
@@ -147,8 +149,8 @@ pub trait LienKetTaiKhoan: Send + Sync {
     fn do_lai<'a>(&'a self, _email: &'a str) -> Option<BoxFutureNhan<'a>> {
         None
     }
-    /// Bỏ phiên của tài khoản khỏi nhà cung cấp.
-    fn go(&self, email: &str);
+    /// Bỏ phiên của tài khoản khỏi nhà cung cấp; hỏng ghi kho/xoá phiên thì trả lỗi tiếng Việt, không chứa email hay đường dẫn.
+    fn go(&self, email: &str) -> Result<(), String>;
     /// Địa chỉ cấp quyền để trình duyệt đã đăng nhập sẵn mở và đồng ý thay cho nhập mã. `None` = không cần hoặc không có.
     fn mo_dang_nhap<'a>(&'a self, _email: &'a str) -> BoxFutureMo<'a> {
         Box::pin(async { Ok(None) })
@@ -411,6 +413,7 @@ impl SoNhaCungCap {
                 loai: Some("ai".to_string()),
                 so_do_tim_kiem: Vec::new(),
                 webhook: None,
+                quyen_tab: None,
                 dich_vu_phu: Vec::new(),
                 can_gpu: false,
             });
@@ -421,17 +424,27 @@ impl SoNhaCungCap {
             }
             snap.dang_chay.insert(id.clone());
 
-            snap.model_so.entry(id.clone()).or_insert_with(|| {
-                ncc.danh_sach_models()
-                    .into_iter()
+            let dang_co = ncc.danh_sach_models();
+            let so = snap.model_so.entry(id.clone()).or_insert_with(|| {
+                dang_co
+                    .iter()
                     .map(|m| MucModelSo {
-                        id: m.id,
-                        nhan: m.nhan,
-                        kha_nang: Some(m.kha_nang),
+                        id: m.id.clone(),
+                        nhan: m.nhan.clone(),
+                        kha_nang: Some(m.kha_nang.clone()),
+                        muc: Vec::new(),
                         con: true,
                     })
                     .collect()
             });
+            // Sổ có thể đọc từ đĩa, nên mức luôn lấy theo model đang có.
+            let tien_to = format!("{}/", ncc.tien_to());
+            let ngan = |m: &str| m.strip_prefix(tien_to.as_str()).unwrap_or(m).to_string();
+            for m in so {
+                if let Some(co) = dang_co.iter().find(|co| ngan(&co.id) == ngan(&m.id)) {
+                    m.muc.clone_from(&co.muc);
+                }
+            }
         }
     }
 }

@@ -9,9 +9,11 @@ mod bai_tap;
 pub mod cameranha;
 pub mod chay_ma;
 mod chi_duong;
+mod may_tinh;
 pub mod chi_tieu;
 mod chu_viet_tat;
 mod cong_ai;
+pub(crate) use cong_ai::can_mo_lai_tep;
 pub mod cong_nha;
 pub mod dich;
 mod dich_vu_phu;
@@ -245,15 +247,15 @@ pub trait TraLoiTin: Send + Sync {
 }
 
 /// Module cung cấp MỘT model chat riêng cho `/v1` (trợ lý nhà trả lời qua `/v1/chat/completions`). Khác nhà cung cấp trong
-/// `nha_cung_cap`: model này không vào sổ model chung, nên khách, combo và định tuyến tự động không thấy và không chọn được; chỉ
-/// khi người gọi đã xác thực là quản trị thì lõi mới đưa vào danh sách và gọi.
+/// `nha_cung_cap`: model này không vào sổ model chung và không hiện trong danh sách nào, nên khách, combo và định tuyến tự động
+/// không thấy và không chọn được; chỉ khi người gọi đã xác thực là quản trị thì lõi mới gọi.
 pub trait ModelChat: Send + Sync {
     /// Mã model đầy đủ trong `/v1` (ví dụ `tro-ly/nha`).
     fn ma_model(&self) -> String;
-    fn nhan(&self) -> String;
-    /// Trả lời một lượt cho quản trị `nguoi_goi` (mã danh tính do lõi xác thực, không lấy từ thân yêu cầu). `cau` là tin cuối của
-    /// người dùng; lịch sử là việc của module. `Err` là lượt hỏng, lõi báo lỗi cho khách.
-    fn tra_loi<'a>(&'a self, nguoi_goi: &'a str, cau: &'a str) -> BoxFuture<'a, Result<String, String>>;
+    /// Trả lời một lượt cho quản trị `nguoi_goi` (mã danh tính do lõi xác thực, không lấy từ thân yêu cầu). `model` là model
+    /// trong nhà người dùng đã chọn (rỗng = model trong cài đặt của module). `cau` là tin cuối của người dùng; lịch sử là việc
+    /// của module. `Err` là lượt hỏng, lõi báo lỗi cho khách.
+    fn tra_loi<'a>(&'a self, nguoi_goi: &'a str, model: &'a str, cau: &'a str) -> BoxFuture<'a, Result<String, String>>;
 }
 
 type Dung = fn(&BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String>;

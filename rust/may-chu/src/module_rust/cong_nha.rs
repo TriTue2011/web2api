@@ -4,6 +4,7 @@
 //! Module đọc được thiết bị của module khác nên phải khai `chi_quan_tri` cho hành động nào trả lại dữ liệu đó, kẻo khoá khách chỉ
 //! được cấp một module lại nhìn thấy cả nhà.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -14,6 +15,8 @@ use crate::AppState;
 use crate::quan_tri::gui_ra::LoiGui;
 use crate::quan_tri::{gui_ra, kenh_vao, so_thiet_bi, thiet_bi, thong_bao};
 use crate::xac_thuc::{DanhTinh, LoaiNguoiGoi};
+
+const CAN_XAC_NHAN: &str = "việc này phải có người xác nhận từng lần (thiết bị nguy hiểm, hoặc thiết bị mới chưa được xác nhận)";
 
 #[derive(Clone)]
 pub struct CongNha(pub(super) AppState);
@@ -30,6 +33,13 @@ impl CongNha {
         Ok((ds, loi.iter().filter_map(|l| l["module"].as_str()).map(str::to_string).collect()))
     }
 
+    /// Thiết bị có thật và đã được xác nhận để ra lệnh không, chưa xét nó có hành động nào. Dùng cho lệnh đi đường riêng của
+    /// module (gửi bài ra loa), không phải một nút của thiết bị.
+    pub(super) async fn kiem_thiet_bi(&self, id: &str) -> Result<(), String> {
+        let m = thiet_bi::lay_mot_thuc_the(&self.0, id).await.map_err(|e| e.thong_diep)?.ok_or("không có thiết bị này")?;
+        if thiet_bi::hanh_dong_nguy_hiem(&m, "") { Err(CAN_XAC_NHAN.into()) } else { Ok(()) }
+    }
+
     /// Kiểm một lệnh có chạy được mà không cần ai xác nhận không; trả tên thiết bị. Chưa chạm thiết bị.
     pub async fn kiem_lenh(&self, id: &str, viec: &str, ts: &Map<String, Value>) -> Result<String, String> {
         let m = thiet_bi::lay_mot_thuc_the(&self.0, id).await.map_err(|e| e.thong_diep)?.ok_or("không có thiết bị này")?;
@@ -39,7 +49,7 @@ impl CongNha {
         }
         thiet_bi::kiem_tra_tham_so(&tinh_nang, viec, ts).map_err(|e| e.thong_diep)?;
         if thiet_bi::hanh_dong_nguy_hiem(&m, viec) {
-            return Err("việc này phải có người xác nhận từng lần (thiết bị nguy hiểm, hoặc thiết bị mới chưa được xác nhận)".into());
+            return Err(CAN_XAC_NHAN.into());
         }
         if thiet_bi::hanh_dong_chi_quan_tri(&tinh_nang, viec) {
             return Err("việc này quản trị phải tự làm".into());
@@ -103,6 +113,27 @@ impl CongNha {
         kenh_vao::tra_vai(&self.0, module, nguoi).map_err(|e| e.thong_diep)
     }
 
+    /// Quyền theo tab hiện tại của một người trong sổ kênh vào; `None` là người cũ chưa có
+    /// quyền kiểu mới, `Err` là không đọc được sổ.
+    pub fn quyen(&self, module: &str, nguoi: &str) -> Result<Option<crate::quyen::Quyen>, String> {
+        kenh_vao::tra_quyen(&self.0, module, nguoi).map_err(|e| e.thong_diep)
+    }
+
+    /// Khai báo `quyen_tab` của mọi module đã cài, đọc một lần đầu lượt; cùng danh mục với bảng quyền trên web (`GET /api/quyen/bang`).
+    pub fn quyen_tab(&self) -> BTreeMap<String, Option<Value>> {
+        crate::kho::nap_snapshot_va_model(&self.0.cau_hinh.data_dir).catalog.into_iter().map(|(id, muc)| (id, muc.quyen_tab)).collect()
+    }
+
+    /// Vai lúc này của người gọi từ web (`quan_tri` là khoá quản trị, `nguoi_dung:<id>` là tài khoản). Tài khoản đã xoá, bị tắt hay không
+    /// còn là quản trị thì vai rỗng: việc họ hẹn từ trước không được chạy bằng quyền cũ.
+    pub(super) fn vai_web(&self, nguoi: &str) -> Result<String, String> {
+        let con = match nguoi.strip_prefix("nguoi_dung:") {
+            Some(id) => self.0.kho_web.tim_id(id).map_err(|e| e.thong_diep)?.is_some_and(|u| u.admin_bat()),
+            None => nguoi == "quan_tri",
+        };
+        Ok(if con { "quan_tri".into() } else { String::new() })
+    }
+
     /// Gửi riêng cho một người, về đúng nơi người đó đã nhắn. Nơi gọi phải lấy `noi_gui` và `nguoi` từ tin người đó gửi, không
     /// từ chữ của AI. Lỗi nói rõ có chắc tin chưa đi để nơi gọi biết gửi lại có sinh tin đôi không.
     pub async fn gui_nguoi(&self, module: &str, noi_gui: &str, nguoi: &str, van_ban: &str) -> Result<(), LoiGui> {
@@ -114,5 +145,17 @@ impl CongNha {
     /// đạt. `Err` là chưa tin nào đi: người gọi giữ tin lại để thử sau.
     pub async fn bao(&self, module: &str, van_ban: &str) -> Result<(), String> {
         thong_bao::gui(&self.0, module, van_ban).await
+    }
+
+    pub(super) fn dich_lo(&self, module: &str) -> Result<Vec<thong_bao::Noi>, String> {
+        thong_bao::dich_lo(&self.0, module)
+    }
+
+    pub(super) async fn gui_lo(&self, module: &str, dich: &[thong_bao::Noi], ma_lo: &str, tin: &str) -> Result<(), (String, bool)> {
+        thong_bao::gui_lo(&self.0, module, dich, ma_lo, tin).await
+    }
+
+    pub(super) async fn da_nhan_lo(&self, module: &str, dich: &[thong_bao::Noi], ma_lo: &str) -> Result<Option<bool>, String> {
+        thong_bao::da_nhan_lo(&self.0, module, dich, ma_lo).await
     }
 }

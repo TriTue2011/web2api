@@ -12,6 +12,7 @@ use axum::extract::{Request, State};
 use axum::http::Method;
 use axum::response::Response;
 use axum::routing::{any, get};
+use futures_util::{StreamExt, stream};
 use serde_json::{Map, Value, json};
 
 use crate::AppState;
@@ -217,6 +218,16 @@ fn doc_hang_cho_da_khoa(state: &AppState) -> Result<Vec<Map<String, Value>>, Loi
     Ok(con_han)
 }
 
+/// Trả một mục vừa lấy ra về hàng chờ, giữ nguyên mã và hạn của nó.
+fn tra_lai_hang_cho(state: &AppState, muc: Map<String, Value>) -> Result<(), LoiApi> {
+    let _guard = khoa(&state.quan_tri.phe_duyet.khoa_ghi);
+    let mut ds = doc_hang_cho_da_khoa(state)?;
+    if !ds.iter().any(|m| m.get("id") == muc.get("id")) {
+        ds.push(muc);
+    }
+    luu_hang_cho(state, &ds)
+}
+
 fn bam_trang_thai_phe_duyet(
     thuc_the: &str,
     tinh_nang: Option<&Value>,
@@ -409,18 +420,22 @@ async fn danh_sach_phe_duyet(State(state): State<AppState>, req: Request) -> Res
         .filter_map(|m| m.get("thuc_the").and_then(Value::as_str).map(str::to_string))
         .collect();
     let mut ban_do_thuc_the: BTreeMap<String, Option<Map<String, Value>>> = BTreeMap::new();
-    for eid in cac_id {
-        let ent = match tokio::time::timeout(
-            Duration::from_secs(3_u64),
-            lay_mot_thuc_the(&state, &eid),
-        )
-        .await
-        {
-            Ok(Ok(e)) => e,
-            _ => None,
-        };
-        ban_do_thuc_the.insert(eid, ent);
-    }
+    // Tối đa 8 tra cứu cùng lúc, chung hạn 3 giây; giữ các kết quả đã về.
+    let mut cho = stream::iter(cac_id)
+        .map(|eid| {
+            let state = &state;
+            async move {
+                let ent = lay_mot_thuc_the(state, &eid).await;
+                (eid, ent.ok().flatten())
+            }
+        })
+        .buffer_unordered(8);
+    let _ = tokio::time::timeout(Duration::from_secs(3_u64), async {
+        while let Some((eid, ent)) = cho.next().await {
+            ban_do_thuc_the.insert(eid, ent);
+        }
+    }).await;
+    drop(cho);
 
     let mut res = Vec::with_capacity(raw_list.len());
     for mut item in raw_list {
@@ -485,8 +500,7 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
         }
     };
 
-    // Chống TOCTOU: kiểm `bam` trước khi xoá (không khớp -> giữ nguyên mục và trả 409),
-    // rồi xoá nguyên tử trong khoá TRƯỚC mọi `.await`.
+    // Giữ mục trong hàng chờ khi kiểm tra; chỉ chốt xoá ngay trước khi gửi lệnh.
     let tim_thay = {
         let _guard = khoa(&state.quan_tri.phe_duyet.khoa_ghi);
         let ds = match doc_hang_cho_da_khoa(state) {
@@ -515,14 +529,31 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
                 Some("conflict"),
             ));
         }
-        let con_lai: Vec<Map<String, Value>> = ds
-            .into_iter()
-            .filter(|m| m.get("id").and_then(Value::as_str) != Some(pd_id))
-            .collect();
-        if let Err(e) = luu_hang_cho(state, &con_lai) {
-            return loi_no_store(e);
-        }
         muc
+    };
+
+    // Chỉ lượt còn thấy đúng mục đã kiểm tra mới được gửi lệnh.
+    let chot_duyet = || -> Result<(), LoiApi> {
+        let _guard = khoa(&state.quan_tri.phe_duyet.khoa_ghi);
+        let mut ds = doc_hang_cho_da_khoa(state)?;
+        let Some(i) = ds.iter().position(|m| m.get("id").and_then(Value::as_str) == Some(pd_id)) else {
+            return Err(LoiApi::new(
+                404_u16,
+                format!("Không tìm thấy mục phê duyệt «{pd_id}» hoặc mục đã quá hạn."),
+                Some("invalid_request_error"),
+                Some("not_found"),
+            ));
+        };
+        if ds[i] != tim_thay {
+            return Err(LoiApi::new(
+                409_u16,
+                "Băm nội dung phê duyệt không khớp với phiên bản quản trị đã xem.",
+                Some("invalid_request_error"),
+                Some("conflict"),
+            ));
+        }
+        ds.remove(i);
+        luu_hang_cho(state, &ds)
     };
 
     let thuc_the_id = tim_thay
@@ -643,7 +674,12 @@ async fn xu_ly_duyet(state: &AppState, pd_id: &str, req: Request) -> Response {
     }
 
     // Thực thi hành động qua module
-    let kq = match goi_module_thuc_hien(state, &ai_de_xuat, &thuc_the_id, &hanh_dong, &tham_so).await {
+    let kq = match ({
+        if let Err(e) = chot_duyet() {
+            return loi_no_store(e);
+        }
+        goi_module_thuc_hien
+    })(state, &ai_de_xuat, &thuc_the_id, &hanh_dong, &tham_so).await {
         Ok(v) => v,
         Err(e) => {
             ghi_loi_duyet(&format!(

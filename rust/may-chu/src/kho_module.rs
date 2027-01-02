@@ -89,6 +89,8 @@ pub struct MucCatalogDayDu {
 pub struct LoiKhamPha {
     pub thu_muc: String,
     pub ly_do: String,
+    /// Không liệt kê hết được nguồn nên catalog có thể thiếu module, khác với một module hỏng manifest.
+    pub mat_nguon: bool,
 }
 
 impl LoiKhamPha {
@@ -877,16 +879,19 @@ pub fn dung_luong_dia(dir: &Path) -> Option<u64> {
     Some(tong)
 }
 
-/// Thư mục `web/` của một module có khai `tab_web`. Tìm thẳng theo mã, không quét cả danh mục: đường gọi tới đây không cần khoá.
+/// Thư mục `web/` của bản module được chọn trong danh mục.
 pub fn thu_muc_web(cau_hinh: &CauHinh, id: &str) -> Option<PathBuf> {
+    if !id_module_hop_le(id) {
+        return None;
+    }
     let du_lieu = duong_an_toan_trong_goc(&cau_hinh.data_dir, "modules").ok();
-    // Bản trong thư mục dữ liệu thay bản đi kèm ảnh, như [`quet_catalog`].
+    // Tìm ngược thứ tự ghi đè của catalog, không tính dung lượng đĩa.
     for goc in [du_lieu.as_deref(), cau_hinh.modules_anh_dir.as_deref()].into_iter().flatten() {
-        let dir = goc.join(id);
-        if fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir())
-            && let Ok(mf) = doc_manifest(&dir)
-        {
-            return (mf["id"] == id && mf["tab_web"].is_object()).then(|| dir.join("web"));
+        for (_, path) in cac_thu_muc_nguon(goc, "", &mut Vec::new()).into_iter().rev() {
+            let Ok(mf) = doc_manifest(&path) else { continue };
+            if mf.get("id").and_then(Value::as_str) == Some(id) {
+                return mf["tab_web"].is_object().then(|| path.join("web"));
+            }
         }
     }
     None
@@ -967,32 +972,74 @@ pub fn giao_dien_cua(manifest: &Value) -> Value {
     })
 }
 
-fn quet_thu_muc_nguon(
+/// Lỗi quét khiến catalog thiếu module vì không liệt kê được nguồn;
+/// một module hỏng manifest không tính vào đây.
+pub fn catalog_khong_day_du(loi: &[LoiKhamPha]) -> bool {
+    loi.iter().any(|l| l.mat_nguon)
+}
+
+fn cac_thu_muc_nguon(
     goc: &Path,
     nguon: &str,
-    catalog: &mut BTreeMap<String, MucCatalogDayDu>,
     loi: &mut Vec<LoiKhamPha>,
-) {
-    let Ok(entries) = fs::read_dir(goc) else {
-        return;
+) -> Vec<(String, PathBuf)> {
+    let entries = match fs::read_dir(goc) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            loi.push(LoiKhamPha {
+                thu_muc: nguon.to_string(),
+                ly_do: format!("Không liệt kê được thư mục module: {e}"),
+                mat_nguon: true,
+            });
+            return Vec::new();
+        }
     };
     let mut dirs: Vec<(String, PathBuf)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let ft = e.file_type().ok()?;
-            if !ft.is_dir() || ft.is_symlink() {
-                return None;
-            }
+        .filter_map(|entry| {
+            let e = match entry {
+                Ok(e) => e,
+                Err(e) => {
+                    loi.push(LoiKhamPha {
+                        thu_muc: nguon.to_string(),
+                        ly_do: format!("Không đọc được mục thư mục: {e}"),
+                        mat_nguon: true,
+                    });
+                    return None;
+                }
+            };
             let name = e.file_name().to_str()?.to_string();
             if name.starts_with('.') || name.starts_with('_') {
+                return None;
+            }
+            let ft = match e.file_type() {
+                Ok(ft) => ft,
+                Err(e) => {
+                    loi.push(LoiKhamPha {
+                        thu_muc: name,
+                        ly_do: format!("Không đọc được loại mục: {e}"),
+                        mat_nguon: true,
+                    });
+                    return None;
+                }
+            };
+            if !ft.is_dir() || ft.is_symlink() {
                 return None;
             }
             Some((name, e.path()))
         })
         .collect();
     dirs.sort_by(|a, b| a.0.cmp(&b.0));
+    dirs
+}
 
-    for (ten_tm, path) in dirs {
+fn quet_thu_muc_nguon(
+    goc: &Path,
+    nguon: &str,
+    catalog: &mut BTreeMap<String, MucCatalogDayDu>,
+    loi: &mut Vec<LoiKhamPha>,
+) {
+    for (ten_tm, path) in cac_thu_muc_nguon(goc, nguon, loi) {
         match doc_manifest(&path) {
             Ok(mf) => {
                 let id = mf
@@ -1016,6 +1063,7 @@ fn quet_thu_muc_nguon(
                 loi.push(LoiKhamPha {
                     thu_muc: ten_tm,
                     ly_do,
+                    mat_nguon: false,
                 });
             }
         }
@@ -1029,8 +1077,13 @@ pub fn quet_catalog(cau_hinh: &CauHinh) -> (BTreeMap<String, MucCatalogDayDu>, V
     if let Some(ref anh_dir) = cau_hinh.modules_anh_dir {
         quet_thu_muc_nguon(anh_dir, "anh", &mut catalog, &mut loi);
     }
-    if let Ok(dl_dir) = duong_an_toan_trong_goc(&cau_hinh.data_dir, "modules") {
-        quet_thu_muc_nguon(&dl_dir, "du_lieu", &mut catalog, &mut loi);
+    match duong_an_toan_trong_goc(&cau_hinh.data_dir, "modules") {
+        Ok(dl_dir) => quet_thu_muc_nguon(&dl_dir, "du_lieu", &mut catalog, &mut loi),
+        Err(e) => loi.push(LoiKhamPha {
+            thu_muc: "du_lieu".to_string(),
+            ly_do: format!("Không truy cập được thư mục module: {e}"),
+            mat_nguon: true,
+        }),
     }
     (catalog, loi)
 }
@@ -1430,12 +1483,45 @@ pub fn luu_cau_hinh_module(
         "cai_luc": cai_luc,
         "cau_hinh_cong_khai": Value::Object(cong_khai),
     }));
+    let rel = format!("bi_mat/{id}.json");
+    // Giữ nội dung bí mật cũ trong bộ nhớ: ghi modules.json hỏng thì
+    // ghi lại nguyên văn, trước đó chưa có tệp thì xoá tệp vừa ghi.
+    let bm_cu = if bi_mat.is_some_and(|bm| !bm.is_empty()) {
+        let tep = duong_an_toan_trong_goc(&cau_hinh.data_dir, &rel)?;
+        match fs::read(&tep) {
+            Ok(raw) => Some(Some(raw)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Some(None),
+            Err(e) => return Err(format!("Không đọc được tệp bí mật cũ: {e}")),
+        }
+    } else {
+        None
+    };
     if let Some(bm) = bi_mat
         && !bm.is_empty()
     {
-        ghi_tep_bi_mat_json(cau_hinh, &format!("bi_mat/{id}.json"), &Value::Object(bm.clone()))?;
+        ghi_tep_bi_mat_json(cau_hinh, &rel, &Value::Object(bm.clone()))?;
     }
-    ghi_tep_cong_khai_json(&cau_hinh.data_dir, "modules.json", &json!({ "modules": ds }))
+    if let Err(e) = ghi_tep_cong_khai_json(&cau_hinh.data_dir, "modules.json", &json!({ "modules": ds })) {
+        if let Some(cu) = bm_cu {
+            let khoi_phuc = match cu {
+                Some(raw) => duong_an_toan_trong_goc(&cau_hinh.data_dir, &rel).and_then(|tep| {
+                    crate::kho::ghi_nguyen_tu_quyen(&tep, &raw, 0o600)
+                        .map_err(|loi| loi.to_string())
+                }),
+                None => xoa_tep_an_toan(&cau_hinh.data_dir, &rel).map(|_| ()),
+            };
+            if let Err(loi) = khoi_phuc {
+                return Err(format!("{e}; không khôi phục được tệp bí mật cũ: {loi}"));
+            }
+        }
+        return Err(e);
+    }
+    if bi_mat.is_some_and(Map::is_empty) {
+        xoa_tep_an_toan(&cau_hinh.data_dir, &rel)?;
+    }
+    // Lưu thành công thì dấu chờ xoá cũ cùng id không còn hiệu lực.
+    xoa_tep_an_toan(&cau_hinh.data_dir, &format!("bi_mat/{id}.xoa-cho.json"))?;
+    Ok(())
 }
 
 /// Giá trị ở dạng che (`…abcd`, `…`) mà API trả cho giao diện, không phải bí mật thật.
@@ -1669,6 +1755,9 @@ pub fn kiem_ban_ghi_tu_xa(
     if !url.username().is_empty() || url.password().is_some() {
         return Err("base_url không được chứa tài khoản/mật khẩu; dùng trường api_key".to_string());
     }
+    if url.query().is_some() {
+        return Err("base_url không được chứa tham số truy vấn; dùng trường api_key".to_string());
+    }
 
     let mut kq = Map::new();
     kq.insert("id".to_string(), Value::String(id.to_string()));
@@ -1691,7 +1780,8 @@ pub fn kiem_ban_ghi_tu_xa(
         );
     }
     if let Some(v) = than.get("bat") {
-        kq.insert("bat".to_string(), Value::Bool(v.as_bool().unwrap_or(true)));
+        let bat = v.as_bool().ok_or_else(|| "«bat» phải là true hoặc false".to_string())?;
+        kq.insert("bat".to_string(), Value::Bool(bat));
     }
     if let Some(v) = than.get("gioi_han_dong_thoi") {
         let gh = v
@@ -1756,6 +1846,15 @@ pub fn cong_khai_tu_xa(
         Err(_) => (Default::default(), true),
     };
     let api_key_che = bm.api_key.as_deref().map(che_bi_mat);
+    let base_url = ban_ghi.get("base_url").and_then(Value::as_str).unwrap_or("");
+    let base_url = match reqwest::Url::parse(base_url) {
+        Ok(mut url) if url.query().is_some() => {
+            url.set_query(None);
+            url.to_string()
+        }
+        Ok(_) => base_url.to_string(),
+        Err(_) => String::new(),
+    };
     let mut header_names: Vec<String> = bm.header_them.keys().cloned().collect();
     if header_names.is_empty()
         && let Some(arr) = ban_ghi.get("header_them").and_then(Value::as_array)
@@ -1786,7 +1885,7 @@ pub fn cong_khai_tu_xa(
     res.insert(
         "cau_hinh_cong_khai".to_string(),
         json!({
-            "base_url": ban_ghi.get("base_url").cloned().unwrap_or_else(|| json!("")),
+            "base_url": base_url,
             "api_key": api_key_che,
             "header_them": header_names,
         }),
@@ -1809,6 +1908,8 @@ pub fn cong_khai_tu_xa(
     Value::Object(res)
 }
 
+static KHOA_GHI_TU_XA: Mutex<()> = Mutex::new(());
+
 /// Lưu một module từ xa vào `tu_xa.json` và bí mật tương ứng vào `bi_mat/<id>.json`.
 pub fn luu_tu_xa(
     cau_hinh: &CauHinh,
@@ -1822,6 +1923,7 @@ pub fn luu_tu_xa(
         .filter(|s| id_module_hop_le(s))
         .ok_or_else(|| "Mã module từ xa không hợp lệ".to_string())?
         .to_string();
+    let _khoa = KHOA_GHI_TU_XA.lock().map_err(|_| "Lỗi khoá ghi module từ xa".to_string())?;
     let mut ds = doc_tu_xa_json(&cau_hinh.data_dir)?;
     let cai_luc = ban_ghi
         .get("cai_luc")
@@ -1851,14 +1953,84 @@ pub fn luu_tu_xa(
         }
         bm.insert("header_them".to_string(), Value::Object(h_obj));
     }
-    if !bm.is_empty() {
-        ghi_tep_bi_mat_json(cau_hinh, &format!("bi_mat/{id}.json"), &Value::Object(bm))?;
-        ghi_tep_cong_khai_json(&cau_hinh.data_dir, "tu_xa.json", &json!({ "modules": ds }))?;
-    } else {
-        ghi_tep_cong_khai_json(&cau_hinh.data_dir, "tu_xa.json", &json!({ "modules": ds }))?;
-        xoa_tep_an_toan(&cau_hinh.data_dir, &format!("bi_mat/{id}.json"))?;
+    let goc = &cau_hinh.data_dir;
+    let rel = format!("bi_mat/{id}.json");
+    let tep = duong_an_toan_trong_goc(goc, &rel)?;
+    let du_phong = duong_an_toan_trong_goc(goc, &format!("bi_mat/{id}.cu"))?;
+    // Giữ bản cũ bằng cách chép sang .cu: tệp chính còn nguyên cho
+    // người đọc không giữ khoá ghi, tới khi tệp mới thay nó nguyên tử.
+    // Lỗi dọn bản dự phòng sót không bị bỏ qua.
+    let co_cu = match fs::symlink_metadata(&tep) {
+        Ok(m) if m.is_file() => {
+            if let Err(e) = fs::remove_file(&du_phong)
+                && e.kind() != ErrorKind::NotFound
+            {
+                return Err(format!("Không dọn được bản dự phòng bí mật cũ: {e}"));
+            }
+            if let Err(e) = fs::copy(&tep, &du_phong) {
+                let _ = fs::remove_file(&du_phong);
+                return Err(format!("Không giữ được tệp bí mật cũ: {e}"));
+            }
+            true
+        }
+        Ok(_) => return Err("Tệp bí mật của module phải là tệp thường".to_string()),
+        Err(e) if e.kind() == ErrorKind::NotFound => false,
+        Err(e) => return Err(format!("Không kiểm tra được tệp bí mật: {e}")),
+    };
+    let co_bm = !bm.is_empty();
+    // Hoàn tác: có bản cũ thì đổi tên .cu đè lên tệp chính; chưa có
+    // bản cũ thì xoá tệp vừa ghi.
+    let hoan_tac = |goc: &Path| -> Result<(), String> {
+        if co_cu {
+            fs::rename(&du_phong, &tep)
+                .map_err(|loi| format!("Không khôi phục được tệp bí mật: {loi}"))
+        } else {
+            xoa_tep_an_toan(goc, &rel).map(|_| ())
+        }
+    };
+    // Luôn ghi tệp bí mật, kể cả đối tượng rỗng, rồi mới ghi công khai.
+    if let Err(e) = ghi_tep_bi_mat_json(cau_hinh, &rel, &Value::Object(bm)) {
+        hoan_tac(goc)?;
+        return Err(e);
     }
+    if let Err(e) = ghi_tep_cong_khai_json(goc, "tu_xa.json", &json!({ "modules": ds })) {
+        hoan_tac(goc)?;
+        return Err(e);
+    }
+    // Bí mật rỗng: xoá tệp sau khi phần công khai đã lưu xong.
+    if !co_bm {
+        xoa_tep_an_toan(goc, &rel)?;
+    }
+    // Đã lưu xong cả hai phần: dọn bản dự phòng chứa khoá cũ, lỗi dọn
+    // phải báo ra để lượt lưu sau dọn lại, không báo thành công giả.
+    // Dọn .cu bất kể co_cu: lượt trước có thể đã xoá .json rồi hỏng
+    // ở bước dọn, lượt thử lại vẫn phải dọn nốt bản dự phòng sót.
+    match fs::remove_file(&du_phong) {
+        Ok(()) => {}
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => {
+            return Err(format!(
+                "Đã lưu cấu hình nhưng chưa dọn được bản dự phòng bí mật cũ: {e}"
+            ));
+        }
+    }
+    // Lưu thành công thì dấu chờ xoá cũ cùng id không còn hiệu lực.
+    xoa_tep_an_toan(goc, &format!("bi_mat/{id}.xoa-cho.json"))?;
     Ok(ban_ghi)
+}
+
+/// Còn dấu chờ xoá của module từ xa hay không (chỉ xem, không dọn),
+/// để gỡ model cài đặt trước rồi mới gọi `xoa_tu_xa` đúng một lần.
+pub fn co_dau_cho_xoa_tu_xa(data_dir: &Path, id: &str) -> Result<bool, String> {
+    if !id_module_hop_le(id) {
+        return Err("Mã module không hợp lệ".to_string());
+    }
+    let tep = duong_an_toan_trong_goc(data_dir, &format!("bi_mat/{id}.xoa-cho.json"))?;
+    match fs::symlink_metadata(&tep) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("Không kiểm tra được dấu chờ xoá: {e}")),
+    }
 }
 
 /// Xoá một module từ xa khỏi `tu_xa.json` và `bi_mat/<id>.json`.
@@ -1866,14 +2038,49 @@ pub fn xoa_tu_xa(data_dir: &Path, id: &str) -> Result<bool, String> {
     if !id_module_hop_le(id) {
         return Err("Mã module không hợp lệ".to_string());
     }
+    let _khoa = KHOA_GHI_TU_XA.lock().map_err(|_| "Lỗi khoá ghi module từ xa".to_string())?;
     let mut ds = doc_tu_xa_json(data_dir)?;
     let truoc = ds.len();
     ds.retain(|m| m.get("id").and_then(Value::as_str) != Some(id));
-    if ds.len() == truoc {
-        return Ok(false);
+    let xoa_ban_ghi = ds.len() != truoc;
+    // Dấu rỗng riêng chứng minh bí mật sót thuộc lượt xoá module từ xa;
+    // không dùng chính tệp bí mật làm dấu, kẻo tệp hỏng chặn cả việc chốt
+    // xoá công khai. Không dấu thì không đụng bí mật cục bộ cùng dạng tên.
+    let cho_xoa = format!("bi_mat/{id}.xoa-cho.json");
+    let tep_cho = duong_an_toan_trong_goc(data_dir, &cho_xoa)?;
+    // Dọn đúng thứ tự, lỗi ở bước nào giữ dấu để xoá lại thử tiếp.
+    let don = || -> Result<(), String> {
+        xoa_tep_an_toan(data_dir, &format!("bi_mat/{id}.cu"))?;
+        xoa_tep_an_toan(data_dir, &format!("bi_mat/{id}.json"))?;
+        xoa_tep_an_toan(data_dir, &cho_xoa)?;
+        Ok(())
+    };
+    if !xoa_ban_ghi {
+        return match fs::symlink_metadata(&tep_cho) {
+            Ok(_) => {
+                don()?;
+                Ok(true)
+            }
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(false),
+            Err(e) => Err(format!("Không kiểm tra được dấu chờ xoá: {e}")),
+        };
     }
-    ghi_tep_cong_khai_json(data_dir, "tu_xa.json", &json!({ "modules": ds }))?;
-    xoa_tep_an_toan(data_dir, &format!("bi_mat/{id}.json"))?;
+    if let Some(cha) = tep_cho.parent() {
+        fs::create_dir_all(cha)
+            .map_err(|e| format!("Không tạo được thư mục bí mật: {e}"))?;
+    }
+    let vua_tao_dau = match fs::OpenOptions::new().write(true).create_new(true).open(&tep_cho) {
+        Ok(_) => true,
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => false,
+        Err(e) => return Err(format!("Không tạo được dấu chờ xoá: {e}")),
+    };
+    if let Err(e) = ghi_tep_cong_khai_json(data_dir, "tu_xa.json", &json!({ "modules": ds })) {
+        if vua_tao_dau {
+            let _ = fs::remove_file(&tep_cho);
+        }
+        return Err(e);
+    }
+    don()?;
     Ok(true)
 }
 
@@ -1887,6 +2094,7 @@ pub fn dat_bat_tu_xa(
     if !id_module_hop_le(id) {
         return Err("Mã module không hợp lệ".to_string());
     }
+    let _khoa = KHOA_GHI_TU_XA.lock().map_err(|_| "Lỗi khoá ghi module từ xa".to_string())?;
     let mut ds = doc_tu_xa_json(&cau_hinh.data_dir)?;
     let Some(muc) = ds
         .iter_mut()
@@ -1921,19 +2129,22 @@ pub fn luu_model_cai_dat(
     mod_id: &str,
     tat: &[String],
     mac_dinh: &BTreeMap<String, String>,
+    muc_model: &BTreeMap<String, String>,
+    ghi_phien_ban_id: bool,
 ) -> Result<(), String> {
     let mut root = doc_model_json(data_dir)?;
-    let mut md_obj = Map::new();
-    for (k, v) in mac_dinh {
-        md_obj.insert(k.clone(), Value::String(v.clone()));
+    // Giữ các khoá khác đã có trong mục của module.
+    let mut muc = root.get(mod_id).and_then(Value::as_object).cloned().unwrap_or_default();
+    // Không bỏ dấu đã có khi model tạm vắng.
+    if ghi_phien_ban_id {
+        muc.insert("phien_ban_id".to_string(), json!(2));
     }
-    root.insert(
-        mod_id.to_string(),
-        json!({
-            "tat": tat,
-            "mac_dinh": Value::Object(md_obj),
-        }),
-    );
+    muc.insert("tat".to_string(), json!(tat));
+    muc.insert("mac_dinh".to_string(), json!(mac_dinh));
+    if !muc_model.is_empty() {
+        muc.insert("muc".to_string(), json!(muc_model));
+    }
+    root.insert(mod_id.to_string(), Value::Object(muc));
     ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))
 }
 
@@ -1941,6 +2152,22 @@ pub fn xoa_model_cai_dat(data_dir: &Path, mod_id: &str) -> Result<(), String> {
     let mut root = doc_model_json(data_dir)?;
     if root.remove(mod_id).is_some() {
         ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(root))?;
+    }
+    Ok(())
+}
+
+/// Gỡ model cài đặt rồi cấu hình module. Bước sau hỏng thì trả `model.json` về như cũ, để lần gỡ hỏng không làm mất gì.
+pub fn xoa_cau_hinh_va_model(data_dir: &Path, id: &str) -> Result<(), String> {
+    let loi_model = |e| format!("Không xoá được cấu hình model: {e}");
+    let cu = doc_model_json(data_dir).map_err(loi_model)?;
+    xoa_model_cai_dat(data_dir, id).map_err(loi_model)?;
+    if let Err(e) = xoa_cau_hinh_module(data_dir, id) {
+        if cu.contains_key(id)
+            && let Err(loi) = ghi_tep_cong_khai_json(data_dir, "model.json", &Value::Object(cu))
+        {
+            tracing::error!(module = %id, %loi, "gỡ module hỏng và không trả lại được cấu hình model");
+        }
+        return Err(e);
     }
     Ok(())
 }
@@ -2054,61 +2281,124 @@ pub fn cap_nhat_model_so_module(
     Ok((them_moi, khong_con))
 }
 
-pub fn doc_model_bo_sung(data_dir: &Path, id: &str) -> Vec<Value> {
+/// Lỗi lưu model bổ sung: yêu cầu sai (400) tách khỏi lỗi kho (500).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoiModelBoSung {
+    YeuCau(String),
+    Kho(String),
+}
+
+impl std::fmt::Display for LoiModelBoSung {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::YeuCau(m) | Self::Kho(m) => f.write_str(m),
+        }
+    }
+}
+
+// Lỗi còn lại từ tầng kho (đọc/ghi tệp) đều là lỗi kho.
+impl From<String> for LoiModelBoSung {
+    fn from(m: String) -> Self {
+        Self::Kho(m)
+    }
+}
+
+/// Đọc chặt `model_bo_sung/<id>.json` (chỉ thiếu tệp mới trả rỗng; hỏng định dạng hoặc lỗi đọc trả `Err`).
+pub fn doc_model_bo_sung(data_dir: &Path, id: &str) -> Result<Vec<Value>, String> {
     if !id_module_hop_le(id) {
-        return Vec::new();
+        return Err("Mã module không hợp lệ".to_string());
     }
     let rel = format!("model_bo_sung/{id}.json");
-    let Ok(p) = duong_an_toan_trong_goc(data_dir, &rel) else {
-        return Vec::new();
+    let p = duong_an_toan_trong_goc(data_dir, &rel)?;
+    let raw = match fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("Không đọc được {rel}: {e}")),
     };
-    let Ok(raw) = fs::read(&p) else {
-        return Vec::new();
-    };
-    serde_json::from_slice::<Value>(&raw)
-        .ok()
-        .and_then(|v| v.as_object()?.get("models")?.as_array().cloned())
-        .unwrap_or_default()
+    let val: Value = serde_json::from_slice(&raw)
+        .map_err(|_| format!("{rel} hỏng định dạng JSON"))?;
+    let arr = val
+        .as_object()
+        .and_then(|o| o.get("models"))
+        .and_then(Value::as_array)
+        .cloned()
+        .ok_or_else(|| format!("{rel} cần dạng {{\"models\": [...]}}"))?;
+    // Kiểm từng phần tử cùng luật với lúc ghi: tệp đã lưu sai cấu trúc
+    // thì báo lỗi kho, không âm thầm bỏ phần tử và không cho ghi đè.
+    if arr.len() > TOI_DA_MODEL_BO_SUNG {
+        return Err(format!("{rel} có quá {TOI_DA_MODEL_BO_SUNG} model bổ sung"));
+    }
+    let mut da_thay = BTreeSet::new();
+    for (i, muc) in arr.iter().enumerate() {
+        let Some(mo) = muc.as_object() else {
+            return Err(format!("{rel}: models[{i}] phải là đối tượng"));
+        };
+        if !mo.keys().all(|k| k == "id" || k == "nhan") {
+            return Err(format!("{rel}: models[{i}] chỉ được chứa «id» và «nhan»"));
+        }
+        let Some(mid) = mo.get("id").and_then(Value::as_str).map(str::trim) else {
+            return Err(format!("{rel}: models[{i}].id phải là chuỗi"));
+        };
+        if mid.is_empty() || mid.chars().count() > 128 || mid.chars().any(char::is_control) {
+            return Err(format!("{rel}: models[{i}].id không hợp lệ (1..128 ký tự in được)"));
+        }
+        if !da_thay.insert(mid.to_string()) {
+            return Err(format!("{rel}: models[{i}].id bị trùng: {mid}"));
+        }
+        if let Some(nhan_v) = mo.get("nhan")
+            && !nhan_v.is_null()
+        {
+            let Some(nhan) = nhan_v.as_str().map(str::trim) else {
+                return Err(format!("{rel}: models[{i}].nhan phải là chuỗi"));
+            };
+            if nhan.chars().count() > 80 || nhan.chars().any(char::is_control) {
+                return Err(format!("{rel}: models[{i}].nhan không hợp lệ (tối đa 80 ký tự)"));
+            }
+        }
+    }
+    Ok(arr)
 }
+
+pub use self::doc_model_bo_sung as doc_model_bo_sung_chat;
 
 pub fn kiem_va_luu_model_bo_sung(
     data_dir: &Path,
     id: &str,
     than: &Value,
-) -> Result<Vec<Value>, String> {
+) -> Result<Vec<Value>, LoiModelBoSung> {
     if !id_module_hop_le(id) {
-        return Err("Mã module không hợp lệ".to_string());
+        return Err(LoiModelBoSung::YeuCau("Mã module không hợp lệ".to_string()));
     }
     let Some(obj) = than.as_object() else {
-        return Err("Thân yêu cầu phải là đối tượng JSON".to_string());
+        return Err(LoiModelBoSung::YeuCau("Thân yêu cầu phải là đối tượng JSON".to_string()));
     };
     if obj.len() != 1 || !obj.contains_key("models") {
-        return Err("Thân yêu cầu chỉ được chứa trường «models»".to_string());
+        return Err(LoiModelBoSung::YeuCau("Thân yêu cầu chỉ được chứa trường «models»".to_string()));
     }
     let Some(arr) = obj.get("models").and_then(Value::as_array) else {
-        return Err("«models» phải là danh sách".to_string());
+        return Err(LoiModelBoSung::YeuCau("«models» phải là danh sách".to_string()));
     };
     if arr.len() > TOI_DA_MODEL_BO_SUNG {
-        return Err(format!("Tối đa {TOI_DA_MODEL_BO_SUNG} model bổ sung"));
+        return Err(LoiModelBoSung::YeuCau(format!("Tối đa {TOI_DA_MODEL_BO_SUNG} model bổ sung")));
     }
     let mut da_thay = BTreeSet::new();
     let mut ra = Vec::with_capacity(arr.len());
     for (i, muc) in arr.iter().enumerate() {
         let Some(mo) = muc.as_object() else {
-            return Err(format!("models[{i}] phải là đối tượng"));
+            return Err(LoiModelBoSung::YeuCau(format!("models[{i}] phải là đối tượng")));
         };
         if !mo.keys().all(|k| k == "id" || k == "nhan") {
-            return Err(format!("models[{i}] chỉ được chứa «id» và «nhan»"));
+            return Err(LoiModelBoSung::YeuCau(format!("models[{i}] chỉ được chứa «id» và «nhan»")));
         }
         let Some(mid) = mo.get("id").and_then(Value::as_str).map(str::trim) else {
-            return Err(format!("models[{i}].id phải là chuỗi"));
+            return Err(LoiModelBoSung::YeuCau(format!("models[{i}].id phải là chuỗi")));
         };
         let dai = mid.chars().count();
         if dai == 0 || dai > 128 || mid.chars().any(char::is_control) {
-            return Err(format!("models[{i}].id không hợp lệ (1..128 ký tự in được)"));
+            return Err(LoiModelBoSung::YeuCau(format!("models[{i}].id không hợp lệ (1..128 ký tự in được)")));
         }
         if !da_thay.insert(mid.to_string()) {
-            return Err(format!("models[{i}].id bị trùng: {mid}"));
+            return Err(LoiModelBoSung::YeuCau(format!("models[{i}].id bị trùng: {mid}")));
         }
         let mut sach = Map::new();
         sach.insert("id".to_string(), Value::String(mid.to_string()));
@@ -2116,10 +2406,10 @@ pub fn kiem_va_luu_model_bo_sung(
             && !nhan_v.is_null()
         {
             let Some(nhan) = nhan_v.as_str().map(str::trim) else {
-                return Err(format!("models[{i}].nhan phải là chuỗi"));
+                return Err(LoiModelBoSung::YeuCau(format!("models[{i}].nhan phải là chuỗi")));
             };
             if nhan.chars().count() > 80 || nhan.chars().any(char::is_control) {
-                return Err(format!("models[{i}].nhan không hợp lệ (tối đa 80 ký tự)"));
+                return Err(LoiModelBoSung::YeuCau(format!("models[{i}].nhan không hợp lệ (tối đa 80 ký tự)")));
             }
             if !nhan.is_empty() {
                 sach.insert("nhan".to_string(), Value::String(nhan.to_string()));
@@ -2128,6 +2418,7 @@ pub fn kiem_va_luu_model_bo_sung(
         ra.push(Value::Object(sach));
     }
 
+    doc_model_bo_sung_chat(data_dir, id)?;
     let rel = format!("model_bo_sung/{id}.json");
     let p = duong_an_toan_trong_goc(data_dir, &rel)?;
     let raw = serde_json::to_vec(&json!({ "models": ra }))
@@ -2190,38 +2481,93 @@ pub fn thu_muc_cho_duyet(data_dir: &Path, id: &str) -> Result<PathBuf, String> {
 // ──────────────────────── Thống kê phiên (chỉ-đọc) ────────────────────────
 
 pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Value {
+    // Chỉ thư mục chưa có mới là «chưa có phiên nào»; lỗi truy cập phải báo ra,
+    // không giả lập tổng bằng 0.
+    let loi_kho = |loi: &str| {
+        json!({
+            "tong": 0_u64,
+            "can_dang_nhap": 0_u64,
+            "loi": loi,
+            "chi_tiet": "Không đọc được kho phiên.",
+        })
+    };
     let goc_phien = match duong_an_toan_trong_goc(&cau_hinh.data_dir, "bi_mat/phien") {
         Ok(p) => p,
-        Err(_) => return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 }),
+        Err(_) => return loi_kho("khong_doc_duoc"),
     };
-    let Ok(mods) = fs::read_dir(&goc_phien) else {
-        return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 });
+    let mods = match fs::read_dir(&goc_phien) {
+        Ok(m) => m,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            return json!({ "tong": 0_u64, "can_dang_nhap": 0_u64 });
+        }
+        Err(_) => return loi_kho("khong_doc_duoc"),
     };
     let now = unix_now_secs();
     let mut tong = 0_u64;
     let mut can_dang_nhap = 0_u64;
+    // Đếm riêng hai loại lỗi, không phụ thuộc thứ tự duyệt thư mục.
+    let mut loi: Option<(&str, String)> = None;
+    let mut loi_duyet = 0_u64;
+    let mut loi_tep = 0_u64;
+    let mut ghi_loi = |loi: &mut Option<(&str, String)>, ma: &'static str, _: String| {
+        if ma == "khong_doc_duoc" {
+            loi_duyet += 1;
+        } else {
+            loi_tep += 1;
+        }
+        let ma = if loi_duyet != 0 { "khong_doc_duoc" } else { "khoa_hong" };
+        *loi = Some((ma, format!("Lỗi duyệt kho phiên: {loi_duyet}. Tệp phiên không đọc được: {loi_tep}.")));
+    };
 
-    for mod_entry in mods.flatten() {
-        let Ok(ft) = mod_entry.file_type() else {
-            continue;
+    for mod_entry in mods {
+        let mod_entry = match mod_entry {
+            Ok(e) => e,
+            Err(_) => {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                continue;
+            }
+        };
+        let ft = match mod_entry.file_type() {
+            Ok(ft) => ft,
+            Err(_) => {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                continue;
+            }
         };
         if !ft.is_dir() || ft.is_symlink() {
             continue;
         }
         let Some(mod_name) = mod_entry.file_name().to_str().map(str::to_string) else {
+            ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
             continue;
         };
-        let Ok(files) = fs::read_dir(mod_entry.path()) else {
-            continue;
-        };
-        for f_entry in files.flatten() {
-            let Ok(fft) = f_entry.file_type() else {
+        let files = match fs::read_dir(mod_entry.path()) {
+            Ok(f) => f,
+            Err(_) => {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
                 continue;
+            }
+        };
+        for f_entry in files {
+            let f_entry = match f_entry {
+                Ok(e) => e,
+                Err(_) => {
+                    ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                    continue;
+                }
+            };
+            let fft = match f_entry.file_type() {
+                Ok(ft) => ft,
+                Err(_) => {
+                    ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
+                    continue;
+                }
             };
             if !fft.is_file() || fft.is_symlink() {
                 continue;
             }
             let Some(fname) = f_entry.file_name().to_str().map(str::to_string) else {
+                ghi_loi(&mut loi, "khong_doc_duoc", "Không đọc được kho phiên.".into());
                 continue;
             };
             if !fname.ends_with(".json") {
@@ -2232,12 +2578,8 @@ pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Valu
                 Ok(Some(v)) => v,
                 Ok(None) => continue,
                 Err(e) => {
-                    return json!({
-                        "tong": 0_u64,
-                        "can_dang_nhap": 0_u64,
-                        "loi": "khoa_hong",
-                        "chi_tiet": e,
-                    });
+                    ghi_loi(&mut loi, "khoa_hong", e);
+                    continue;
                 }
             };
             tong = tong.saturating_add(1_u64);
@@ -2255,7 +2597,12 @@ pub fn thong_ke_phien(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa) -> Valu
         }
     }
 
-    json!({ "tong": tong, "can_dang_nhap": can_dang_nhap })
+    let mut kq = json!({ "tong": tong, "can_dang_nhap": can_dang_nhap });
+    if let Some((ma, chi_tiet)) = loi {
+        kq["loi"] = json!(ma);
+        kq["chi_tiet"] = json!(chi_tiet);
+    }
+    kq
 }
 
 // ──────────────────────── Đồ thị & kế hoạch phụ thuộc ────────────────────────
@@ -2420,10 +2767,38 @@ pub fn ke_hoach_cai(
             dep != id && !catalog.contains_key(dep)
         })
         .collect();
+    // Đồ thị vẫn vẽ được cạnh tới module lạ, nhưng kế hoạch cài thì không thể gồm thứ không nguồn nào có.
+    if let Some(thieu) = ke_hoach.iter().find(|dep| !map.contains_key(*dep)) {
+        return Err(LoiApi::new(
+            409_u16,
+            format!("Module «{id}» cần module «{thieu}» nhưng không nguồn nào có module này."),
+            Some("invalid_request_error"),
+            Some("thieu_phu_thuoc"),
+        ));
+    }
     let da_du = ke_hoach.is_empty();
     Ok(json!({
         "id": id,
         "ke_hoach": ke_hoach,
         "da_du": da_du,
     }))
+}
+
+#[cfg(test)]
+mod kiem_ke_hoach_cai {
+    use super::*;
+
+    #[test]
+    fn phu_thuoc_khong_nguon_nao_co_thi_bao_ro_thieu_gi() {
+        let git = [
+            json!({"id": "mod-a", "can_module": ["mod-b"]}),
+            json!({"id": "mod-b", "can_module": []}),
+            json!({"id": "mod-c", "can_module": ["mod-la"]}),
+        ];
+        let kq = ke_hoach_cai("mod-a", &BTreeMap::new(), &git).expect("đủ nguồn");
+        assert_eq!(kq["ke_hoach"], json!(["mod-b"]));
+        let loi = ke_hoach_cai("mod-c", &BTreeMap::new(), &git).expect_err("mod-la không có ở đâu");
+        assert_eq!((loi.ma, loi.code.as_deref()), (409, Some("thieu_phu_thuoc")));
+        assert!(loi.thong_diep.contains("mod-la"));
+    }
 }

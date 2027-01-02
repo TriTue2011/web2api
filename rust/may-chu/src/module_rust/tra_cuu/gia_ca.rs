@@ -60,7 +60,8 @@ fn so_vcb(s: &str) -> Option<Option<f64>> {
 
 /// Giá nguyên: dấu ngăn nghìn theo nhóm ba, hoặc «-» là không có giá.
 fn gia_nguyen(s: &str, dau: char) -> Option<Option<f64>> {
-    if s == "-" {
+    // «-», «Liên hệ»: cửa hàng không niêm yết giá dòng này, không vì thế mà bỏ cả bảng. Ô trống hay ô có chữ số viết lạ thì vẫn là đổi khuôn.
+    if !s.is_empty() && !s.chars().any(|c| c.is_ascii_digit()) {
         return Some(None);
     }
     let nhom: Vec<&str> = s.split(dau).collect();
@@ -266,7 +267,7 @@ impl GiaCa {
                 format!("Nguồn {nguon}, cập nhật {luc} giờ Việt Nam"))], "")}))
     }
 
-    pub async fn vang(&self) -> Result<Value, String> {
+    pub async fn vang(&self, so_lieu: bool) -> Result<Value, String> {
         let chu = self.tai("btmc", format!("{}/", self.btmc)).await?;
         // Chỉ nhận thẻ table mang lớp đó, không cắt nhầm chữ trong CSS hay script đứng trước bảng.
         let vi_tri = chu.match_indices("<table").map(|(i, _)| i)
@@ -278,13 +279,20 @@ impl GiaCa {
         let duoi = sau.split("</table>").nth(1).unwrap_or("").split("<table").next().unwrap_or("");
         let luc = duoi.split_once("Cập nhật lúc").and_then(|(_, s)| {
             let s = bo_the(&s.chars().take(40).collect::<String>());
-            let mau = regex::Regex::new(r"\d{2}/\d{2}/\d{4} \d{2}:\d{2}").ok()?;
+            // Chỉ chữ số ASCII: chữ số Unicode nhiều byte làm lệch các lát cắt giờ ở dưới.
+            let mau = regex::Regex::new(r"[0-9]{2}/[0-9]{2}/[0-9]{4} [0-9]{2}:[0-9]{2}").ok()?;
             mau.find(&s).map(|m| m.as_str().to_string())
         }).ok_or("Không đọc được thời điểm cập nhật giá vàng.")?;
         if !duoi.contains("ĐVT 1 = 1.000 VNĐ") {
             return Err("Không đọc được đơn vị giá vàng.".into());
         }
         let mut muc = Vec::new();
+        let mut loai = Vec::new();
+        let mut dau = None;
+        let mut dau_du = None;
+        // Bảng ghi nghìn đồng một chỉ; số liệu cho web là đồng một lượng.
+        let dong_luong = |x: Option<f64>| x.map(|x| (x * 10_000.0).round() as i64);
+        let sach_ten = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ");
         for dong in bang.split("<tr").skip(1) {
             let o: Vec<String> = dong.split("<td").skip(1)
                 .map(|c| bo_the(c.split("</td>").next().unwrap_or("")))
@@ -303,18 +311,35 @@ impl GiaCa {
             if bon[0].is_empty() {
                 return Err("Không đọc được bảng giá vàng Bảo Tín Minh Châu.".into());
             }
+            if dau.is_none() {
+                dau = Some((mua, ban));
+            }
+            if dau_du.is_none() && mua.is_some() && ban.is_some() {
+                dau_du = Some((mua, ban));
+            }
+            let ham = sach_ten(&bon[1].replace(['(', ')'], " "));
+            let ten_loai = if ham.is_empty() { sach_ten(&bon[0]) } else { format!("{} ({ham})", sach_ten(&bon[0])) };
+            loai.push(json!({"ten": ten_loai, "mua": dong_luong(mua), "ban": dong_luong(ban)}));
             muc.push((format!("{} ({})", bon[0], bon[1]),
                 format!("Mua {} · Bán {} nghìn đồng/chỉ", mua.map_or_else(|| "không có giá".into(), dinh_dang), ban.map_or_else(|| "không có giá".into(), dinh_dang))));
         }
         if muc.is_empty() {
             return Err("Không đọc được bảng giá vàng Bảo Tín Minh Châu.".into());
         }
-        Ok(json!({"ok": true, "nguon": "Bảo Tín Minh Châu (btmc.vn)", "luc_cap_nhat": luc,
+        let mut ra = json!({"ok": true, "nguon": "Bảo Tín Minh Châu (btmc.vn)", "luc_cap_nhat": luc,
             "don_vi": "nghìn đồng/chỉ (ĐVT 1 = 1.000 VNĐ)", "nguon_ngoai": true,
-            "trinh_bay": khuon("🥇 GIÁ VÀNG BẢO TÍN MINH CHÂU", &muc, &format!("Cập nhật {luc}"))}))
+            "trinh_bay": khuon("🥇 GIÁ VÀNG BẢO TÍN MINH CHÂU", &muc, &format!("Cập nhật {luc}"))});
+        if so_lieu {
+            let (mua_hang, ban_hang) = dau_du.or(dau).unwrap_or((None, None));
+            // `luc` đã đúng khuôn ngày/tháng/năm giờ:phút giờ Việt Nam.
+            let luc_rfc = format!("{}-{}-{}T{}:00+07:00", &luc[6..10], &luc[3..5], &luc[0..2], &luc[11..16]);
+            ra["hang"] = json!([{"ma": "btmc", "ten": "Bảo Tín Minh Châu", "nguon": "btmc.vn", "luc": luc_rfc,
+                "mua": dong_luong(mua_hang), "ban": dong_luong(ban_hang), "hom_qua": null, "loai": loai}]);
+        }
+        Ok(ra)
     }
 
-    pub async fn xang_dau(&self) -> Result<Value, String> {
+    pub async fn xang_dau(&self, so_lieu: bool) -> Result<Value, String> {
         let chu = self.tai("webgia", format!("{}/gia-xang-dau/petrolimex/", self.webgia)).await?;
         // Chỉ đọc bảng có đúng ba cột Sản phẩm, Vùng 1, Vùng 2; thêm cột hay đổi thứ tự là đổi khuôn, báo lỗi.
         let bang = chu.split("<table").skip(1)
@@ -327,10 +352,12 @@ impl GiaCa {
             })
             .ok_or("Không đọc được bảng giá xăng dầu.")?;
         let mut muc = Vec::new();
+        let mut hang_xang = Vec::new();
         for dong in bang.split("<tr").skip(1) {
             let th = dong.split("<th").nth(1).and_then(|s| s.split("</th>").next()).map(bo_the).unwrap_or_default();
             let td: Vec<String> = dong.split("<td").skip(1).map(|c| bo_the(c.split("</td>").next().unwrap_or(""))).collect();
-            if th == "Sản phẩm" && td.is_empty() {
+            // Hàng tiêu đề, và hàng ghi chú một ô ở chân bảng («Đơn vị: đồng / lít»).
+            if (th == "Sản phẩm" && td.is_empty()) || (th.is_empty() && td.len() == 1) {
                 continue;
             }
             if th.is_empty() || td.len() != 2 {
@@ -339,6 +366,8 @@ impl GiaCa {
             let (Some(v1), Some(v2)) = (gia_nguyen(&td[0], '.'), gia_nguyen(&td[1], '.')) else {
                 return Err("Không đọc được bảng giá xăng dầu.".into());
             };
+            hang_xang.push(json!({"ten": th.clone(), "vung1": v1.map(|x| x.round() as i64),
+                "vung2": v2.map(|x| x.round() as i64), "ky_truoc": null}));
             muc.push((th, format!("Vùng 1 {} · Vùng 2 {} đồng/lít",
                 v1.map_or_else(|| "không có giá".into(), dinh_dang),
                 v2.map_or_else(|| "không có giá".into(), dinh_dang))));
@@ -351,8 +380,37 @@ impl GiaCa {
         let ngay = regex::Regex::new(r"\d{2}/\d{2}/\d{4}").ok()
             .and_then(|mau| mau.find(&chu_bang).map(|m| m.as_str().to_string()));
         let luc = ngay.clone().unwrap_or_else(|| "trang không ghi ngày áp dụng".into());
-        Ok(json!({"ok": true, "nguon": "webgia.com chép giá Petrolimex (bên thứ ba, không phải trang Petrolimex)",
+        let mut ra = json!({"ok": true, "nguon": "webgia.com chép giá Petrolimex (bên thứ ba, không phải trang Petrolimex)",
             "luc_cap_nhat": luc, "don_vi": "đồng/lít", "nguon_ngoai": true,
-            "trinh_bay": khuon("⛽ GIÁ XĂNG DẦU PETROLIMEX", &muc, &format!("Nguồn webgia.com chép lại; {luc}"))}))
+            "trinh_bay": khuon("⛽ GIÁ XĂNG DẦU PETROLIMEX", &muc, &format!("Nguồn webgia.com chép lại; {luc}"))});
+        if so_lieu {
+            ra["xang"] = json!(hang_xang);
+        }
+        Ok(ra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn gio_vang_chu_so_unicode_khong_lam_hong_luot() {
+        use axum::{Router, routing::get};
+        let may = tokio::net::TcpListener::bind(("localhost", 0)).await.expect("máy giả");
+        let goc = format!("http://{}", may.local_addr().expect("địa chỉ máy giả"));
+        let app = Router::new().route("/", get(|| async {
+            "<table class=\"bd_price_home\"><tr><td>Vàng thử</td><td>9999</td><td>10.000</td><td>10.100</td></tr></table>\
+             <p>Cập nhật lúc ٠٢/٠١/٢٠٢٦ ١٨:٣٠ 02/01/2026 18:30 ĐVT 1 = 1.000 VNĐ</p>"
+        }));
+        let viec = tokio::spawn(async move { axum::serve(may, app).await.expect("phục vụ máy giả") });
+        let gia = GiaCa {
+            loopback: true, vcb: String::new(), er: String::new(), btmc: goc, webgia: String::new(),
+            dem: Mutex::new(Vec::new()), khoa_tai: tokio::sync::Mutex::new(()),
+        };
+        let v = gia.vang(true).await.expect("giá vàng");
+        viec.abort();
+        assert_eq!(v["luc_cap_nhat"], "02/01/2026 18:30");
+        assert_eq!(v["hang"][0]["luc"], "2026-01-02T18:30:00+07:00");
     }
 }

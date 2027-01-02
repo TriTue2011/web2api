@@ -205,6 +205,41 @@ async fn khoa_khach_bi_chan_403_tren_ca_10_tuyen() {
 }
 
 #[tokio::test]
+async fn sua_khoa_khach_nhan_rong_xoa_nhan_cu() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+
+    let (ma, _, j_tao) = goi(
+        &app,
+        voi_bearer(yeu_cau("POST", "/api/khoa-khach"), KHOA_QT_GIA),
+        json!({ "nhan": "Nhãn mẫu" }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    let id = j_tao["khoa"]["id"].as_str().unwrap();
+
+    let (ma, dau, j_sua) = goi(
+        &app,
+        voi_bearer(yeu_cau("PATCH", &format!("/api/khoa-khach/{id}")), KHOA_QT_GIA),
+        json!({ "nhan": "" }),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    kiem_no_store(&dau, "PATCH /api/khoa-khach/{id}");
+    assert_eq!(j_sua["ok"], true);
+    assert_eq!(j_sua["khoa"]["nhan"], "");
+
+    let (ma, _, j_ds) = goi_rong(
+        &app,
+        voi_bearer(yeu_cau("GET", "/api/khoa-khach"), KHOA_QT_GIA),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j_ds["khoa"][0]["id"], id);
+    assert_eq!(j_ds["khoa"][0]["nhan"], "");
+}
+
+#[tokio::test]
 async fn step_up_bat_buoc_voi_phien_web_admin() {
     let tam = ThuMucTam::tao();
     let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
@@ -823,7 +858,7 @@ async fn phien_w2a1_giai_ma_kiem_xoa_va_khong_lo_du_lieu() {
     assert!(raw_het.starts_with(TIEN_TO_MA_HOA));
     assert_eq!(val_het["trang_thai"], "can_dang_nhap");
 
-    // Kiểm một phiên -> ghi lại W2A1 với trang_thai="chua_ro" và luc_kiem != null, bỏ qua thân.
+    // Chưa kiểm được với nhà cung cấp -> ghi trạng thái chưa rõ và giờ kiểm; bỏ qua thân.
     let (ma, dau, j_kiem) = goi_tho(
         &app,
         voi_bearer(yeu_cau("POST", "/api/phien/mod-a/tk-song/kiem"), KHOA_QT_GIA),
@@ -843,6 +878,7 @@ async fn phien_w2a1_giai_ma_kiem_xoa_va_khong_lo_du_lieu() {
     assert!(raw_song.starts_with(TIEN_TO_MA_HOA));
     assert_eq!(val_song["trang_thai"], "chua_ro");
     assert!(val_song["luc_kiem"].as_str().is_some());
+    assert_eq!(val_song["luc_kiem"], j_kiem["luc_kiem"]);
 
     // ID không hợp lệ -> 400.
     for (pp, duong) in [
@@ -895,6 +931,43 @@ async fn phien_w2a1_giai_ma_kiem_xoa_va_khong_lo_du_lieu() {
 }
 
 #[tokio::test]
+async fn xem_phien_cho_doc_ro_khong_khoa_qua_han_van_tra_200() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app(
+        &tam.0,
+        &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_CHO_DOC_RO", "1"),
+        ],
+    );
+    let hh_qua_khu = ghi_iso_utc_secs(unix_now_secs() - 3_600);
+    let p = tam.0.join("bi_mat/phien/mod-a/tk-het.json");
+    fs::create_dir_all(p.parent().unwrap()).unwrap();
+    let goc = serde_json::to_vec_pretty(&json!({
+        "tai_khoan": "tk-het",
+        "luc_luu": "2026-01-01T00:00:00+00:00",
+        "luc_kiem": Value::Null,
+        "het_han": hh_qua_khu,
+        "trang_thai": "con_song",
+        "so_lan_loi": 0,
+        "du_lieu": { "cookie": "BI_MAT_PHIEN_RO_QUA_HAN" }
+    }))
+    .unwrap();
+    fs::write(&p, &goc).unwrap();
+
+    let (ma, dau, j_ds) = goi_rong(&app, voi_bearer(yeu_cau("GET", "/api/phien"), KHOA_QT_GIA)).await;
+    assert_eq!(ma, StatusCode::OK);
+    kiem_no_store(&dau, "GET /api/phien cho doc ro khong khoa");
+    assert_eq!(j_ds["tong"], 1);
+    assert_eq!(j_ds["can_dang_nhap_tong"], 1);
+    assert_eq!(j_ds["phien"][0]["module"], "mod-a");
+    assert_eq!(j_ds["phien"][0]["tai_khoan"], "tk-het");
+    assert_eq!(j_ds["phien"][0]["trang_thai"], "can_dang_nhap");
+    assert!(!j_ds.to_string().contains("BI_MAT_PHIEN_RO_QUA_HAN"));
+    assert_eq!(fs::read(&p).unwrap(), goc);
+}
+
+#[tokio::test]
 async fn kiem_phien_thieu_khoa_chinh_tra_503() {
     let tam = ThuMucTam::tao();
     let app = tao_app(
@@ -926,6 +999,79 @@ async fn kiem_phien_thieu_khoa_chinh_tra_503() {
     assert_eq!(ma, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(j["error"]["code"], "thieu_khoa_chinh");
     kiem_no_store(&dau, "POST /api/phien/{m}/{t}/kiem 503");
+}
+
+#[tokio::test]
+async fn phien_dung_json_nhung_khong_phai_doi_tuong_thi_bao_kho_hong() {
+    let tam = ThuMucTam::tao();
+    let (khoa_chinh, hex) = khoa_chinh_mau();
+    let app = tao_app(
+        &tam.0,
+        &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_KHOA_CHINH", &hex),
+        ],
+    );
+    for noi_dung in [json!(["mảng"]), json!("chuỗi"), json!(7)] {
+        ghi_tep_phien_w2a1(&tam.0, &khoa_chinh, "mod-a", "tk-1", &noi_dung);
+        for (cach, duong) in [("GET", "/api/phien"), ("POST", "/api/phien/mod-a/tk-1/kiem")] {
+            let (ma, _, j) = goi_rong(&app, voi_bearer(yeu_cau(cach, duong), KHOA_QT_GIA)).await;
+            assert!(ma.is_server_error(), "{cach} {duong} với {noi_dung}: {ma} {j}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn kiem_phien_khong_ho_tro_giu_nguyen_tep_va_canh_bao() {
+    let tam = ThuMucTam::tao();
+    let (khoa_chinh, hex) = khoa_chinh_mau();
+    let app = tao_app(
+        &tam.0,
+        &[
+            ("WEB2API_ADMIN_KEY", KHOA_QT_GIA),
+            ("WEB2API_KHOA_CHINH", &hex),
+        ],
+    );
+    let now = unix_now_secs();
+    let luc_kiem = ghi_iso_utc_secs(now - 3600);
+    let p = ghi_tep_phien_w2a1(
+        &tam.0,
+        &khoa_chinh,
+        "mod-a",
+        "tk-1",
+        &json!({
+            "tai_khoan": "tk-1",
+            "trang_thai": "can_dang_nhap",
+            "luc_kiem": luc_kiem,
+            "het_han": ghi_iso_utc_secs(now + 86400),
+            "so_lan_loi": 1,
+            "du_lieu": {}
+        }),
+    );
+    let truoc = fs::read(&p).unwrap();
+
+    let (ma, dau, j) = goi_rong(
+        &app,
+        voi_bearer(yeu_cau("POST", "/api/phien/mod-a/tk-1/kiem"), KHOA_QT_GIA),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    kiem_no_store(&dau, "POST /api/phien/{m}/{t}/kiem");
+    assert_eq!(j["ho_tro_kiem"], false);
+    assert_eq!(j["thong_bao"], "Module không hỗ trợ kiểm phiên.");
+    assert!(fs::read(&p).unwrap() == truoc);
+
+    let (ma, dau, j) = goi_rong(
+        &app,
+        voi_bearer(yeu_cau("GET", "/api/phien"), KHOA_QT_GIA),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    kiem_no_store(&dau, "GET /api/phien");
+    assert_eq!(j["can_dang_nhap_tong"], 1);
+    assert_eq!(j["phien"][0]["trang_thai"], "can_dang_nhap");
+    assert_eq!(j["phien"][0]["luc_kiem"], luc_kiem);
+    assert!(fs::read(&p).unwrap() == truoc);
 }
 
 #[tokio::test]

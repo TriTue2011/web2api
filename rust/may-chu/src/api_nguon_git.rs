@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::net::{IpAddr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -44,6 +44,8 @@ const TEN_BI_MAT: &str = "_nguon_git";
 const TEP_CAU_HINH: &str = "nguon_git.json";
 const TEP_TRANG_THAI: &str = "nguon_git_trang_thai.json";
 const TEP_NGUON_PHU: &str = "nguon_git_nguon.json";
+/// Khoá ghi chung hai tệp trạng thái: chụp bản sao và ghi phải nguyên tử theo nhau.
+static KHOA_GHI_TRANG_THAI: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const TEP_TT_NGUON: &str = "nguon_git_trang_thai_nguon.json";
 const HAN_MUC_THAP: u64 = 10;
 const TRAN_MA_XAC_NHAN: usize = 100;
@@ -122,6 +124,8 @@ struct DuLieuNoiBo {
     cay_nguon: HashMap<String, CayNguon>,
     lan_dau_chinh: bool,
     lan_dau_nguon: HashMap<String, bool>,
+    /// Nguồn vừa đổi cấu hình: vòng nền bỏ hẹn cũ và đồng bộ ngay.
+    vua_doi: BTreeSet<String>,
     ghi_chu: HashMap<(String, String), (String, String)>,
     tu_dong_hong: HashMap<(String, String), String>,
     ma_xac_nhan: Vec<MaXacNhanCai>,
@@ -361,18 +365,28 @@ fn doc_json_trang_thai_co_sua_hong(data_dir: &Path, ten: &str) -> Map<String, Va
 }
 
 fn doc_cau_hinh_chinh(cau_hinh: &CauHinh) -> Option<CauHinhNguon> {
-    if let Ok(p) = duong_an_toan_trong_goc(&cau_hinh.data_dir, TEP_CAU_HINH)
-        && let Ok(raw) = fs::read(&p)
-        && let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&raw)
-        && map
-            .get("repo")
-            .and_then(Value::as_str)
-            .is_some_and(|s| !s.is_empty())
-    {
-        match kiem_cau_hinh_map(ID_NGUON_CHINH, &map, None) {
-            Ok(cfg) => return Some(cfg),
+    if let Ok(p) = duong_an_toan_trong_goc(&cau_hinh.data_dir, TEP_CAU_HINH) {
+        match fs::read(&p) {
+            Ok(raw) => {
+                let Ok(Value::Object(map)) = serde_json::from_slice::<Value>(&raw) else {
+                    tracing::warn!("nguon_git.json hỏng JSON — không dùng cấu hình môi trường thay thế");
+                    return None;
+                };
+                if !map.get("repo").and_then(Value::as_str).is_some_and(|s| !s.is_empty()) {
+                    tracing::warn!("nguon_git.json thiếu repo — không dùng cấu hình môi trường thay thế");
+                    return None;
+                }
+                match kiem_cau_hinh_map(ID_NGUON_CHINH, &map, None) {
+                    Ok(cfg) => return Some(cfg),
+                    Err(e) => {
+                        tracing::warn!(loi = %e, "nguon_git.json sai cấu hình — coi như chưa cấu hình");
+                        return None;
+                    }
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => {
-                tracing::warn!(loi = %e, "nguon_git.json sai cấu hình — coi như chưa cấu hình");
+                tracing::warn!(loi = %e, "Không đọc được nguon_git.json — không dùng cấu hình môi trường thay thế");
                 return None;
             }
         }
@@ -398,13 +412,22 @@ fn doc_nguon_phu(data_dir: &Path) -> Vec<CauHinhNguon> {
     let Ok(p) = duong_an_toan_trong_goc(data_dir, TEP_NGUON_PHU) else {
         return Vec::new();
     };
-    let Ok(raw) = fs::read(&p) else {
-        return Vec::new();
+    let raw = match fs::read(&p) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            tracing::warn!(loi = %e, "Không đọc được nguon_git_nguon.json");
+            return Vec::new();
+        }
     };
-    let Ok(Value::Object(root)) = serde_json::from_slice::<Value>(&raw) else {
-        return Vec::new();
+    let root = match serde_json::from_slice::<Value>(&raw) {
+        Ok(Value::Object(root)) => root,
+        // Chuyển sang `.hong`, nếu không lần lưu sau ghi đè mất danh sách cũ.
+        Ok(_) | Err(_) => doc_json_trang_thai_co_sua_hong(data_dir, TEP_NGUON_PHU),
     };
     let Some(arr) = root.get("nguon").and_then(Value::as_array) else {
+        tracing::warn!("nguon_git_nguon.json thiếu danh sách nguon");
+        let _ = doc_json_trang_thai_co_sua_hong(data_dir, TEP_NGUON_PHU);
         return Vec::new();
     };
     let mut ra = Vec::new();
@@ -428,6 +451,21 @@ fn doc_nguon_phu(data_dir: &Path) -> Vec<CauHinhNguon> {
 }
 
 fn ghi_nguon_phu(data_dir: &Path, ds: &[CauHinhNguon]) -> Result<(), String> {
+    // Đường đọc-rồi-ghi: tệp cũ không đọc được (khác NotFound) hoặc sai cấu trúc thì từ chối ghi đè.
+    if let Ok(p) = duong_an_toan_trong_goc(data_dir, TEP_NGUON_PHU) {
+        match fs::read(&p) {
+            Ok(raw) => {
+                let hop_le = matches!(serde_json::from_slice::<Value>(&raw), Ok(Value::Object(ref r)) if r.get("nguon").is_some_and(Value::is_array));
+                if !hop_le {
+                    return Err("nguon_git_nguon.json hỏng cấu trúc, không ghi đè".to_string());
+                }
+            }
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                return Err(format!("Không đọc được nguon_git_nguon.json: {e}"));
+            }
+            Err(_) => {}
+        }
+    }
     let items: Vec<Value> = ds.iter().map(CauHinhNguon::thanh_json_phu).collect();
     ghi_tep_cong_khai_json(data_dir, TEP_NGUON_PHU, &json!({ "nguon": items }))
 }
@@ -525,22 +563,28 @@ fn danh_sach_tu_state(
     catalog: &BTreeMap<String, MucCatalogDayDu>,
 ) -> Vec<Value> {
     let ds_nguon = doc_danh_sach_nguon(cau_hinh);
-    let chinh = ds_nguon.iter().find(|n| n.id == ID_NGUON_CHINH);
     let mut ra = Vec::new();
     let mut co = BTreeSet::new();
+    let rong = Map::new();
 
-    if let Some(nguon) = chinh {
-        for item in danh_sach_mot(nguon, &noi_bo.trang_thai, catalog, &noi_bo.ghi_chu) {
-            if let Some(id) = item.get("id").and_then(Value::as_str) {
-                co.insert(id.to_string());
+    for nguon in &ds_nguon {
+        let tt = tt_ref(noi_bo, &nguon.id).unwrap_or(&rong);
+        for item in danh_sach_mot(nguon, tt, catalog, &noi_bo.ghi_chu) {
+            if let Some(id) = item.get("id").and_then(Value::as_str)
+                && !co.insert((nguon.id.clone(), id.to_string()))
+            {
+                continue;
             }
             ra.push(item);
         }
     }
 
     let ids_hien: BTreeSet<String> = ds_nguon.into_iter().map(|n| n.id).collect();
+    // Tệp danh sách nguồn phụ hỏng thì đã bị cất sang `.hong`: nói đúng lý do, đừng để tưởng quản trị đã gỡ nguồn.
+    let nguon_phu_hong = !cau_hinh.data_dir.join(TEP_NGUON_PHU).exists()
+        && cau_hinh.data_dir.join(format!("{TEP_NGUON_PHU}.hong")).exists();
     for (id_mod, km) in catalog {
-        if co.contains(id_mod) || km.nguon != "du_lieu" {
+        if km.nguon != "du_lieu" {
             continue;
         }
         let Some(nj) = doc_nguon_da_cai(catalog, id_mod) else {
@@ -549,7 +593,7 @@ fn danh_sach_tu_state(
         let Some(nid) = nj.get("nguon_id").and_then(Value::as_str) else {
             continue;
         };
-        if ids_hien.contains(nid) {
+        if ids_hien.contains(nid) || co.contains(&(nid.to_string(), id_mod.clone())) {
             continue;
         }
         ra.push(json!({
@@ -562,7 +606,11 @@ fn danh_sach_tu_state(
             "phien_ban_moi": Value::Null,
             "mo_ta": km.manifest.get("mo_ta"),
             "commit": { "sha": nj.get("sha_commit") },
-            "ly_do": Value::Null,
+            "ly_do": if nguon_phu_hong {
+                json!(format!("Danh sách nguồn phụ bị hỏng, bản cũ còn ở {TEP_NGUON_PHU}.hong; thêm lại nguồn để nhận bản mới."))
+            } else {
+                Value::Null
+            },
             "ghi_chu": Value::Null,
         }));
     }
@@ -591,6 +639,14 @@ fn danh_sach_mot(
         let tree_sha = m.get("tree_sha").and_then(Value::as_str).unwrap_or("");
         let km = catalog.get(id);
         let nguon_cai = doc_nguon_da_cai(catalog, id);
+        if nguon_cai
+            .as_ref()
+            .and_then(|n| n.get("nguon_id"))
+            .and_then(Value::as_str)
+            .is_some_and(|nid| nid != nguon.id)
+        {
+            continue;
+        }
         let mut ly_do = m.get("loi").and_then(Value::as_str).map(str::to_string);
         let trang_thai = if ly_do.is_some() {
             "loi_manifest"
@@ -616,6 +672,7 @@ fn danh_sach_mot(
 
         ra.push(json!({
             "id": id,
+            "nguon_id": nguon.id,
             "ten": m.get("ten"),
             "trang_thai": trang_thai,
             "phien_ban_cu": km.and_then(|k| k.manifest.get("phien_ban")),
@@ -885,7 +942,16 @@ fn ghi_thu_muc_tam(tam: &Path, files: &[crate::nen_tar_gz::TepTar]) -> Result<()
     fs::create_dir_all(tam)
         .map_err(|e| LoiGit::moi(format!("Không tạo được thư mục tạm: {e}"), 500))?;
     for f in files {
-        let dest = tam.join(&f.duong);
+        let rel = Path::new(&f.duong);
+        if rel.is_absolute()
+            || rel.components().any(|c| matches!(c, Component::ParentDir | Component::RootDir | Component::Prefix(_)))
+        {
+            return Err(LoiGit::moi(format!("Đường tệp trong tar không an toàn: {}", f.duong), 422));
+        }
+        let dest = tam.join(rel);
+        if !dest.starts_with(tam) {
+            return Err(LoiGit::moi(format!("Đường tệp trong tar thoát thư mục tạm: {}", f.duong), 422));
+        }
         if let Some(cha) = dest.parent() {
             fs::create_dir_all(cha)
                 .map_err(|e| LoiGit::moi(format!("Không tạo được thư mục con module: {e}"), 500))?;
@@ -917,12 +983,27 @@ fn hoan_doi_thu_muc_module(
         None
     };
     if let Err(e) = fs::rename(nguon_tam, &dich) {
-        if let Some(ref sl) = sao_luu {
-            let _ = fs::rename(sl, &dich);
+        if let Some(ref sl) = sao_luu
+            && let Err(re) = fs::rename(sl, &dich)
+        {
+            return Err(LoiGit::moi(
+                format!("Không kích hoạt được bản mới: {e}; không khôi phục được bản cũ: {re}"),
+                500,
+            ));
         }
         return Err(LoiGit::moi(format!("Không kích hoạt được bản mới: {e}"), 500));
     }
     Ok((dich, sao_luu))
+}
+
+fn hoan_ve_ban_cu(dich: &Path, sao_luu: Option<&Path>) -> Result<(), String> {
+    if dich.exists() {
+        fs::remove_dir_all(dich).map_err(|e| format!("không xoá được bản mới: {e}"))?;
+    }
+    if let Some(sl) = sao_luu {
+        fs::rename(sl, dich).map_err(|e| format!("không khôi phục được bản sao lưu {}: {e}", sl.display()))?;
+    }
+    Ok(())
 }
 
 fn tinh_can_module_thieu(catalog: &BTreeMap<String, MucCatalogDayDu>, id: &str) -> Vec<String> {
@@ -951,11 +1032,25 @@ fn kiem_va_dung_cho_duyet(
     diff: &Value,
 ) -> Result<(), LoiGit> {
     let cho = kho_module::thu_muc_cho_duyet(data_dir, id).map_err(|e| LoiGit::moi(e, 400))?;
-    if cho.exists() {
-        let _ = fs::remove_dir_all(&cho);
+    let sao_luu = if cho.exists() {
+        let sl = cho.with_file_name(format!(".cho-cu-{id}-{}", &sinh_token()[..8]));
+        fs::rename(&cho, &sl)
+            .map_err(|e| LoiGit::moi(format!("Không sao lưu được bản chờ duyệt cũ: {e}"), 500))?;
+        Some(sl)
+    } else {
+        None
+    };
+    if let Err(e) = fs::rename(&tam, &cho) {
+        if let Some(sl) = sao_luu
+            && let Err(re) = fs::rename(&sl, &cho)
+        {
+            return Err(LoiGit::moi(
+                format!("Không lưu được bản chờ duyệt: {e}; không khôi phục được bản cũ: {re}"),
+                500,
+            ));
+        }
+        return Err(LoiGit::moi(format!("Không lưu được bản chờ duyệt: {e}"), 500));
     }
-    fs::rename(&tam, &cho)
-        .map_err(|e| LoiGit::moi(format!("Không lưu được bản chờ duyệt: {e}"), 500))?;
     let sha_commit = nguon_json.get("sha_commit").cloned().unwrap_or(Value::Null);
     let tree_sha = nguon_json.get("tree_sha").cloned().unwrap_or(Value::Null);
     let muc = json!({
@@ -969,11 +1064,19 @@ fn kiem_va_dung_cho_duyet(
         "luc": ghi_iso_utc_secs(unix_now_secs()),
     });
     if let Err(e) = kho_module::luu_cho_duyet(data_dir, id, muc) {
-        let _ = fs::remove_dir_all(&cho);
+        if let Err(re) = hoan_ve_ban_cu(&cho, sao_luu.as_deref()) {
+            return Err(LoiGit::moi(
+                format!("Không lưu được yêu cầu chờ duyệt quyền: {e}; không khôi phục được bản cũ: {re}"),
+                500,
+            ));
+        }
         return Err(LoiGit::moi(
             format!("Không lưu được yêu cầu chờ duyệt quyền: {e}"),
             500,
         ));
+    }
+    if let Some(sl) = sao_luu {
+        let _ = fs::remove_dir_all(&sl);
     }
     Ok(())
 }
@@ -1000,6 +1103,7 @@ impl TrangThaiNguonGit {
                 cay_nguon: HashMap::new(),
                 lan_dau_chinh: false,
                 lan_dau_nguon: HashMap::new(),
+                vua_doi: BTreeSet::new(),
                 ghi_chu: HashMap::new(),
                 tu_dong_hong: HashMap::new(),
                 ma_xac_nhan: Vec::new(),
@@ -1011,6 +1115,7 @@ impl TrangThaiNguonGit {
     }
 
     fn luu_trang_thai_chinh(&self, state: &AppState) {
+        let _khoa_ghi = KHOA_GHI_TRANG_THAI.lock().unwrap_or_else(|e| e.into_inner());
         let (catalog, _) = kho_module::quet_catalog(&state.cau_hinh);
         let mut obj = {
             let nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
@@ -1027,7 +1132,8 @@ impl TrangThaiNguonGit {
         }
     }
 
-    fn luu_tt_nguon(&self, data_dir: &Path) {
+    fn luu_tt_nguon(&self, data_dir: &Path) -> Result<(), String> {
+        let _khoa_ghi = KHOA_GHI_TRANG_THAI.lock().unwrap_or_else(|e| e.into_inner());
         let mut nguon_obj = Map::new();
         {
             let nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
@@ -1037,11 +1143,7 @@ impl TrangThaiNguonGit {
                 nguon_obj.insert(nid.clone(), Value::Object(clean));
             }
         }
-        if let Err(e) =
-            ghi_tep_cong_khai_json(data_dir, TEP_TT_NGUON, &json!({ "nguon": nguon_obj }))
-        {
-            tracing::warn!(loi = %e, "Không ghi được nguon_git_trang_thai_nguon.json");
-        }
+        ghi_tep_cong_khai_json(data_dir, TEP_TT_NGUON, &json!({ "nguon": nguon_obj }))
     }
 
     /// Trả thông báo cập nhật module từ nguồn git chính (dùng bởi `/api/modules/thong-bao`).
@@ -1110,27 +1212,28 @@ impl TrangThaiNguonGit {
     }
 
     /// Đánh dấu một module vừa bị quản trị gỡ để vòng tự cài không tự cài lại đúng bản đó.
-    pub fn da_go(&self, cau_hinh: &CauHinh, id: &str) {
-        let ds_nguon = doc_danh_sach_nguon(cau_hinh);
+    pub fn da_go(&self, cau_hinh: &CauHinh, id: &str) -> Result<(), String> {
         {
             let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
             danh_dau_da_go_trong_map(&mut nb.trang_thai, id);
-            for nguon in ds_nguon {
-                if nguon.id == ID_NGUON_CHINH {
-                    continue;
-                }
-                if let Some(st) = nb.tt_nguon.get_mut(&nguon.id) {
-                    danh_dau_da_go_trong_map(st, id);
-                }
+            for st in nb.tt_nguon.values_mut() {
+                danh_dau_da_go_trong_map(st, id);
             }
         }
-        let mut obj = {
-            let nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-            nb.trang_thai.clone()
+        let chinh = {
+            let _khoa_ghi = KHOA_GHI_TRANG_THAI.lock().unwrap_or_else(|e| e.into_inner());
+            let mut obj = {
+                let nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+                nb.trang_thai.clone()
+            };
+            obj.retain(|k, _| !k.starts_with('_'));
+            ghi_tep_cong_khai_json(&cau_hinh.data_dir, TEP_TRANG_THAI, &Value::Object(obj))
         };
-        obj.retain(|k, _| !k.starts_with('_'));
-        let _ = ghi_tep_cong_khai_json(&cau_hinh.data_dir, TEP_TRANG_THAI, &Value::Object(obj));
-        self.luu_tt_nguon(&cau_hinh.data_dir);
+        let phu = self.luu_tt_nguon(&cau_hinh.data_dir);
+        if chinh.is_err() || phu.is_err() {
+            tracing::warn!("Không lưu được đầy đủ dấu đã gỡ module từ nguồn git");
+        }
+        chinh.and(phu)
     }
 
     /// Trạng thái công khai của nguồn git chính cho `GET/PUT /api/nguon-git`.
@@ -1754,11 +1857,23 @@ impl TrangThaiNguonGit {
         Ok(())
     }
 
-    async fn tu_dong_mot(&self, state: &AppState, nguon: &CauHinhNguon, lan_dau: bool) {
+    async fn tu_dong_mot(
+        &self,
+        state: &AppState,
+        nguon: &CauHinhNguon,
+        lan_dau: bool,
+    ) -> Result<(), LoiGit> {
         let cho_moi = nguon.tu_dong;
         let cho_cap_nhat = nguon.tu_dong || lan_dau;
-        if !cho_moi && !cho_cap_nhat {
-            return;
+        let thu_lai = {
+            let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+            tt_mut(&mut nb, &nguon.id)
+                .remove("_thu_lai_lan_dau")
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default()
+        };
+        if !cho_cap_nhat && thu_lai.is_empty() {
+            return Ok(());
         }
         let (catalog, _) = kho_module::quet_catalog(&state.cau_hinh);
         let ung_vien: Vec<(String, String, String)> = {
@@ -1804,17 +1919,18 @@ impl TrangThaiNguonGit {
             let mut out = Vec::new();
             for item in ds_items {
                 let tt_item = item.get("trang_thai").and_then(Value::as_str).unwrap_or("");
-                let hop_le =
-                    (cho_moi && tt_item == "moi") || (cho_cap_nhat && tt_item == "co_ban_moi");
-                if !hop_le {
-                    continue;
-                }
                 let Some(id) = item.get("id").and_then(Value::as_str) else {
                     continue;
                 };
                 let Some(tree_sha) = snap_sha.get(id) else {
                     continue;
                 };
+                let dung_ban = thu_lai.get(id).and_then(Value::as_str) == Some(tree_sha.as_str());
+                let hop_le = (cho_moi && tt_item == "moi")
+                    || ((cho_cap_nhat || dung_ban) && tt_item == "co_ban_moi");
+                if !hop_le {
+                    continue;
+                }
                 let khoa = (nguon.id.clone(), id.to_string());
                 if nb.tu_dong_hong.get(&khoa) == Some(tree_sha) {
                     continue;
@@ -1853,7 +1969,10 @@ impl TrangThaiNguonGit {
             out
         };
 
-        for (id, tree_sha, viec) in ung_vien {
+        let mut loi_tam = None;
+        let mut con_lai = Map::new();
+        let mut ung_vien = ung_vien.into_iter();
+        while let Some((id, tree_sha, viec)) = ung_vien.next() {
             let khoa = (nguon.id.clone(), id.clone());
             match self.cai_tu_nguon_noi_bo(state, nguon, &id, true, false, None).await {
                 Ok(KetQuaCaiGit::ThanhCong(_)) => {}
@@ -1870,7 +1989,7 @@ impl TrangThaiNguonGit {
                         )
                     } else {
                         format!(
-                            "bản mới ĐỔI MÃ module đã cài (không xin thêm quyền) — không tự {viec}, chờ quản trị duyệt: bấm «Cập nhật» hoặc POST /api/nguon-git/cai/{id} với {{\"chap_nhan_quyen_them\": [], \"sha_commit\": \"{sha}\"}}"
+                            "bản mới ĐỔI MÃ module đã cài (không xin thêm quyền) — không tự {viec}, chờ quản trị duyệt: bấm «Cập nhật» hoặc POST /api/nguon-git/cai/{id} với {{\"chap_nhan_quyen_them\": [], \"sha_commit\": \"{sha}\", \"xac_nhan_lan_2\": true}}"
                         )
                     };
                     let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
@@ -1882,12 +2001,54 @@ impl TrangThaiNguonGit {
                     let (tk, _) =
                         token_va_nguon(&state.cau_hinh, state.bo_giai_ma.as_ref(), &nguon.id);
                     let msg = che_token(&e.thong_diep, tk.as_deref());
+                    let tam_loi = e.ma >= 500 || e.ma == 429 || e.cho_den.is_some();
                     let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-                    nb.tu_dong_hong.insert(khoa.clone(), tree_sha.clone());
                     nb.ghi_chu
-                        .insert(khoa, (tree_sha, format!("tự {viec} hỏng: {msg}")));
+                        .insert(khoa.clone(), (tree_sha.clone(), format!("tự {viec} hỏng: {msg}")));
+                    if tam_loi {
+                        if !nguon.tu_dong {
+                            con_lai.insert(id, Value::String(tree_sha));
+                        }
+                        if e.ma == 429 {
+                            if !nguon.tu_dong {
+                                for (id, sha, _) in ung_vien {
+                                    con_lai.insert(id, Value::String(sha));
+                                }
+                            }
+                            loi_tam = Some(e);
+                            break;
+                        }
+                        loi_tam.get_or_insert(e);
+                        continue;
+                    }
+                    nb.tu_dong_hong.insert(khoa, tree_sha);
                 }
             }
+        }
+        if !con_lai.is_empty() {
+            let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+            tt_mut(&mut nb, &nguon.id)
+                .insert("_thu_lai_lan_dau".to_string(), Value::Object(con_lai));
+        }
+        loi_tam.map_or(Ok(()), Err)
+    }
+
+    fn cho_den(&self, nid: &str) -> Option<i64> {
+        let nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+        tt_ref(&nb, nid)?
+            .get("_cho_den")?
+            .as_i64()
+            .filter(|den| *den > unix_now_secs())
+    }
+
+    fn ghi_loi_dong_bo(&self, state: &AppState, nid: &str, e: &LoiGit) {
+        let (tk, _) = token_va_nguon(&state.cau_hinh, state.bo_giai_ma.as_ref(), nid);
+        let msg = che_token(&e.thong_diep, tk.as_deref());
+        let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+        let tt = tt_mut(&mut nb, nid);
+        tt.insert("loi".to_string(), Value::String(msg));
+        if let Some(den) = e.cho_den {
+            tt.insert("_cho_den".to_string(), json!(den));
         }
     }
 
@@ -1900,13 +2061,12 @@ impl TrangThaiNguonGit {
         }
         let mut that_bai = BTreeSet::new();
         for nguon in &ds {
+            if self.cho_den(&nguon.id).is_some() {
+                that_bai.insert(nguon.id.clone());
+                continue;
+            }
             if let Err(e) = self.dong_bo_mot(state, nguon).await {
-                let (tk, _) =
-                    token_va_nguon(&state.cau_hinh, state.bo_giai_ma.as_ref(), &nguon.id);
-                let msg = che_token(&e.thong_diep, tk.as_deref());
-                let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-                let tt = tt_mut(&mut nb, &nguon.id);
-                tt.insert("loi".to_string(), Value::String(msg));
+                self.ghi_loi_dong_bo(state, &nguon.id, &e);
                 that_bai.insert(nguon.id.clone());
             }
         }
@@ -1922,10 +2082,19 @@ impl TrangThaiNguonGit {
                     nb.lan_dau_nguon.remove(&nguon.id).unwrap_or(false)
                 }
             };
-            self.tu_dong_mot(state, nguon, lan_dau).await;
+            if let Err(e) = self.tu_dong_mot(state, nguon, lan_dau).await {
+                self.ghi_loi_dong_bo(state, &nguon.id, &e);
+            } else {
+                let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+                let tt = tt_mut(&mut nb, &nguon.id);
+                tt.remove("_cho_den");
+                tt.insert("thu_lai_luc".to_string(), Value::Null);
+            }
         }
         self.luu_trang_thai_chinh(state);
-        self.luu_tt_nguon(&state.cau_hinh.data_dir);
+        if let Err(e) = self.luu_tt_nguon(&state.cau_hinh.data_dir) {
+            tracing::warn!(loi = %e, "Không ghi được nguon_git_trang_thai_nguon.json");
+        }
     }
 
     async fn cai_duyet_noi_bo(
@@ -2001,9 +2170,8 @@ impl TrangThaiNguonGit {
         if !catalog_moi.contains_key(id) {
             let dich = duong_an_toan_trong_goc(&state.cau_hinh.data_dir, &format!("modules/{id}"))
                 .map_err(|e| LoiGit::moi(e, 500))?;
-            let _ = fs::remove_dir_all(&dich);
-            if let Some(sl) = sao_luu {
-                let _ = fs::rename(&sl, &dich);
+            if let Err(e) = hoan_ve_ban_cu(&dich, sao_luu.as_deref()) {
+                return Err(LoiGit::moi(format!("Bản mới nạp hỏng và không hoàn được về bản cũ: {e}"), 500));
             }
             let _ = kho_module::xoa_cho_duyet(&state.cau_hinh.data_dir, id);
             return Err(LoiGit::moi("Bản mới nạp hỏng, đã hoàn về bản cũ", 422));
@@ -2320,9 +2488,8 @@ impl TrangThaiNguonGit {
                 let dich =
                     duong_an_toan_trong_goc(&state.cau_hinh.data_dir, &format!("modules/{id}"))
                         .map_err(|e| LoiGit::moi(e, 500))?;
-                let _ = fs::remove_dir_all(&dich);
-                if let Some(sl) = sao_luu {
-                    let _ = fs::rename(&sl, &dich);
+                if let Err(e) = hoan_ve_ban_cu(&dich, sao_luu.as_deref()) {
+                    return Err(LoiGit::moi(format!("Bản mới nạp hỏng và không hoàn được về bản cũ: {e}"), 500));
                 }
                 return Err(LoiGit::moi("Bản mới nạp hỏng, đã hoàn về bản cũ", 422));
             }
@@ -2412,37 +2579,90 @@ impl TrangThaiNguonGit {
                 .map_err(LoiGit::thanh_loi_api);
         }
 
-        let Some(nguon) = doc_cau_hinh_chinh(&state.cau_hinh) else {
-            return Err(
-                LoiGit::moi("chưa cấu hình nguồn git (PUT /api/nguon-git)", 400).thanh_loi_api(),
-            );
+        let ds_nguon = doc_danh_sach_nguon(&state.cau_hinh);
+        let chi_dinh = than.get("nguon_id").and_then(Value::as_str);
+        let da_cai = if chi_dinh.is_none() {
+            let (catalog, _) = kho_module::quet_catalog(&state.cau_hinh);
+            doc_nguon_da_cai(&catalog, id)
+        } else {
+            None
+        };
+        let nguon_cu = da_cai.as_ref().and_then(|m| m.get("nguon_id")?.as_str());
+        if let Some(nid) = nguon_cu
+            && !ds_nguon.iter().any(|n| n.id == nid)
+        {
+            return Err(LoiGit::moi(
+                format!("module {id:?} đã cài từ nguồn {nid:?} đã gỡ"),
+                409,
+            )
+            .thanh_loi_api());
+        }
+        if ds_nguon.is_empty() && chi_dinh.is_none() {
+            return Err(LoiGit::moi(
+                "chưa cấu hình nguồn git (PUT /api/nguon-git)",
+                400,
+            )
+            .thanh_loi_api());
+        }
+        let nid = chi_dinh.or(nguon_cu);
+        let nguon = if let Some(nid) = nid {
+            ds_nguon.iter().find(|n| n.id == nid).ok_or_else(|| {
+                LoiGit::moi(format!("không có nguồn git {nid:?}"), 404).thanh_loi_api()
+            })?
+        } else {
+            let nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+            let mut chua = ds_nguon.iter().filter(|n| {
+                tt_ref(&nb, &n.id)
+                    .and_then(|t| t.get("modules"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|arr| {
+                        arr.iter().any(|m| m.get("id").and_then(Value::as_str) == Some(id))
+                    })
+            });
+            match chua.next() {
+                Some(n) if chua.next().is_none() => n,
+                Some(_) => {
+                    return Err(LoiGit::moi(
+                        format!("module {id:?} có ở nhiều nguồn — gửi thêm nguon_id để chọn nguồn"),
+                        409,
+                    )
+                    .thanh_loi_api());
+                }
+                None => ds_nguon.iter().find(|n| n.id == ID_NGUON_CHINH).ok_or_else(|| {
+                    LoiGit::moi(
+                        format!("module {id:?} không có trong lần đồng bộ gần nhất của nguồn nào"),
+                        404,
+                    )
+                    .thanh_loi_api()
+                })?,
+            }
         };
         let xac_nhan = than
             .get("xac_nhan")
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let ma_xac_nhan = than.get("ma_xac_nhan").and_then(Value::as_str);
-        self.cai_tu_nguon_noi_bo(state, &nguon, id, false, xac_nhan, ma_xac_nhan)
+        self.cai_tu_nguon_noi_bo(state, nguon, id, false, xac_nhan, ma_xac_nhan)
             .await
             .map_err(LoiGit::thanh_loi_api)
     }
 
-    fn nhip_ke_tiep(&self, chu_ky: f64) -> f64 {
+    fn nhip_ke_tiep(&self, nid: &str, chu_ky: f64) -> f64 {
         let now = unix_now_secs();
         let mut nb = self.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-        let con = nb.trang_thai.get("han_muc_con").and_then(Value::as_u64);
-        let reset = nb.trang_thai.get("_reset_epoch").and_then(Value::as_i64);
+        let tt = tt_mut(&mut nb, nid);
+        let con = tt.get("han_muc_con").and_then(Value::as_u64);
+        let reset = tt.get("_reset_epoch").and_then(Value::as_i64);
         if let (Some(c), Some(r)) = (con, reset)
             && c < HAN_MUC_THAP
             && r > now
         {
-            let reset_luc = nb
-                .trang_thai
+            let reset_luc = tt
                 .get("reset_luc")
                 .and_then(Value::as_str)
                 .unwrap_or("sau")
                 .to_string();
-            nb.trang_thai.insert(
+            tt.insert(
                 "canh_bao".to_string(),
                 Value::String(format!(
                     "hạn mức API GitHub còn {c} yêu cầu — giãn nhịp thăm dò tới {reset_luc}"
@@ -2450,7 +2670,7 @@ impl TrangThaiNguonGit {
             );
             return chu_ky.max(r.saturating_sub(now).saturating_add(1).clamp(0, 86_400) as f64);
         }
-        nb.trang_thai.insert("canh_bao".to_string(), Value::Null);
+        tt.insert("canh_bao".to_string(), Value::Null);
         chu_ky
     }
 }
@@ -2497,101 +2717,113 @@ fn danh_dau_da_go_trong_map(tt: &mut Map<String, Value>, id: &str) {
 
 /// Vòng nền đồng bộ nguồn git: chờ `Notify` khi chưa cấu hình, giãn nhịp theo hạn mức và lùi luỹ thừa tối đa 1800s.
 pub async fn chay_nen(state: AppState) {
+    let git = &state.nguon_git;
+    let mut ke_tiep: HashMap<String, i64> = HashMap::new();
+    let mut lan_loi: HashMap<String, i32> = HashMap::new();
+    let mut danh_thuc = false;
     loop {
+        let guard = git.khoa_async.lock().await;
         let ds = doc_danh_sach_nguon(&state.cau_hinh);
+        ke_tiep.retain(|id, _| ds.iter().any(|n| n.id == *id));
+        lan_loi.retain(|id, _| ds.iter().any(|n| n.id == *id));
         if ds.is_empty() {
-            state.nguon_git.danh_thuc.notified().await;
+            drop(guard);
+            git.danh_thuc.notified().await;
+            danh_thuc = true;
             continue;
         }
-        let chu_ky = ds
-            .iter()
-            .map(|n| n.chu_ky_giay as f64)
-            .fold(f64::INFINITY, f64::min)
-            .max(1.0);
-
-        let mut cho_den_toi_thieu: Option<i64> = None;
-        let mut loi_tat_ca = None;
-        {
-            let _guard = state.nguon_git.khoa_async.lock().await;
-            let mut that_bai = BTreeSet::new();
+        for id in std::mem::take(&mut git.noi_bo.lock().unwrap_or_else(|e| e.into_inner()).vua_doi) {
+            ke_tiep.remove(&id);
+            lan_loi.remove(&id);
+        }
+        if danh_thuc {
+            let nb = git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
             for nguon in &ds {
-                match state.nguon_git.dong_bo_mot(&state, nguon).await {
-                    Ok(()) => {}
-                    Err(e) => {
-                        let (tk, _) =
-                            token_va_nguon(&state.cau_hinh, state.bo_giai_ma.as_ref(), &nguon.id);
-                        let msg = che_token(&e.thong_diep, tk.as_deref());
-                        if let Some(cd) = e.cho_den {
-                            cho_den_toi_thieu = Some(cho_den_toi_thieu.map_or(cd, |c| c.max(cd)));
-                        }
-                        if loi_tat_ca.is_none() {
-                            loi_tat_ca = Some(msg.clone());
-                        }
-                        let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-                        let tt = tt_mut(&mut nb, &nguon.id);
-                        tt.insert("loi".to_string(), Value::String(msg));
-                        that_bai.insert(nguon.id.clone());
-                    }
+                let doi = if nguon.id == ID_NGUON_CHINH {
+                    nb.lan_dau_chinh
+                } else {
+                    nb.lan_dau_nguon.get(&nguon.id) == Some(&true)
+                };
+                if doi {
+                    ke_tiep.remove(&nguon.id);
+                    lan_loi.remove(&nguon.id);
                 }
             }
-            if that_bai.len() < ds.len() {
-                for nguon in &ds {
-                    if that_bai.contains(&nguon.id) {
-                        continue;
-                    }
-                    let lan_dau = {
-                        let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-                        if nguon.id == ID_NGUON_CHINH {
-                            std::mem::replace(&mut nb.lan_dau_chinh, false)
-                        } else {
-                            nb.lan_dau_nguon.remove(&nguon.id).unwrap_or(false)
-                        }
-                    };
-                    state.nguon_git.tu_dong_mot(&state, nguon, lan_dau).await;
-                }
-                let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-                nb.lan_loi = 0;
-                nb.trang_thai.insert("thu_lai_luc".to_string(), Value::Null);
-            }
-            state.nguon_git.luu_tt_nguon(&state.cau_hinh.data_dir);
         }
 
-        let cho_giay = if let Some(msg) = loi_tat_ca {
-            let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
-            let so_nguon_loi = ds
-                .iter()
-                .filter(|n| tt_ref(&nb, &n.id).and_then(|t| t.get("loi")).is_some_and(|v| !v.is_null()))
-                .count();
-            if so_nguon_loi == ds.len() {
-                nb.lan_loi = nb.lan_loi.saturating_add(1);
-                let mut cho = (chu_ky * 2_f64.powi(i32::try_from(nb.lan_loi.min(16)).unwrap_or(16)))
-                    .min(TRAN_LUI_GIAY);
-                if let Some(cd) = cho_den_toi_thieu {
-                    let delta = cd
-                        .saturating_sub(unix_now_secs())
-                        .saturating_add(1)
-                        .clamp(0, 86_400) as f64;
-                    cho = cho.max(delta);
-                }
-                let thu_lai = ghi_iso_utc_secs(unix_now_secs().saturating_add(cho as i64));
-                nb.trang_thai.insert("loi".to_string(), Value::String(msg));
-                nb.trang_thai
-                    .insert("thu_lai_luc".to_string(), Value::String(thu_lai));
-                cho
-            } else {
-                drop(nb);
-                state.nguon_git.nhip_ke_tiep(chu_ky)
+        let bay_gio = unix_now_secs();
+        let mut da_goi = false;
+        for nguon in &ds {
+            let nid = &nguon.id;
+            if ke_tiep.get(nid).is_some_and(|t| *t > bay_gio) {
+                continue;
             }
-        } else {
-            state.nguon_git.nhip_ke_tiep(chu_ky)
-        };
+            if let Some(den) = git.cho_den(nid) {
+                ke_tiep.insert(nid.clone(), den.saturating_add(1));
+                continue;
+            }
+            da_goi = true;
+            let kq = match git.dong_bo_mot(&state, nguon).await {
+                Ok(()) => {
+                    let lan_dau = {
+                        let mut nb = git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+                        if nid == ID_NGUON_CHINH {
+                            std::mem::replace(&mut nb.lan_dau_chinh, false)
+                        } else {
+                            nb.lan_dau_nguon.remove(nid).unwrap_or(false)
+                        }
+                    };
+                    git.tu_dong_mot(&state, nguon, lan_dau).await
+                }
+                Err(e) => Err(e),
+            };
+            let chu_ky = nguon.chu_ky_giay as f64;
+            let mut cho = git.nhip_ke_tiep(nid, chu_ky);
+            let xong = unix_now_secs();
+            match kq {
+                Ok(()) => {
+                    lan_loi.remove(nid);
+                    let mut nb = git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+                    let tt = tt_mut(&mut nb, nid);
+                    tt.remove("_cho_den");
+                    tt.insert("thu_lai_luc".to_string(), Value::Null);
+                }
+                Err(e) => {
+                    let so_lan = lan_loi.entry(nid.clone()).or_default();
+                    *so_lan = (*so_lan + 1).min(16);
+                    cho = cho.max((chu_ky * 2_f64.powi(*so_lan)).min(TRAN_LUI_GIAY));
+                    if let Some(den) = e.cho_den {
+                        cho = cho.max(den.saturating_sub(xong).saturating_add(1).clamp(0, 86_400) as f64);
+                    }
+                    git.ghi_loi_dong_bo(&state, nid, &e);
+                    let mut nb = git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
+                    let tt = tt_mut(&mut nb, nid);
+                    tt.insert(
+                        "thu_lai_luc".to_string(),
+                        Value::String(ghi_iso_utc_secs(xong.saturating_add(cho as i64))),
+                    );
+                }
+            }
+            ke_tiep.insert(nid.clone(), xong.saturating_add(cho as i64));
+        }
 
-        state.nguon_git.luu_trang_thai_chinh(&state);
-        let _ = tokio::time::timeout(
-            Duration::from_secs_f64(cho_giay.max(1.0)),
-            state.nguon_git.danh_thuc.notified(),
+        if da_goi {
+            git.luu_trang_thai_chinh(&state);
+            if let Err(e) = git.luu_tt_nguon(&state.cau_hinh.data_dir) {
+                tracing::warn!(loi = %e, "Không ghi được nguon_git_trang_thai_nguon.json");
+            }
+        }
+        drop(guard);
+        let cho = ke_tiep
+            .values()
+            .min()
+            .map_or(1, |t| t.saturating_sub(unix_now_secs()).max(1));
+        danh_thuc = tokio::time::timeout(
+            Duration::from_secs(cho as u64),
+            git.danh_thuc.notified(),
         )
-        .await;
+        .await
+        .is_ok();
     }
 }
 
@@ -2659,9 +2891,6 @@ async fn doc_than_cai_tuy_chon(state: &AppState, req: Request) -> Result<Map<Str
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split(';').next())
         .is_some_and(|s| s.trim().eq_ignore_ascii_case("application/json"));
-    if !la_json {
-        return Ok(Map::new());
-    }
     let gioi_han = state.cau_hinh.than_toi_da_bytes();
     let (_, body) = req.into_parts();
     let bytes = to_bytes(body, gioi_han).await.map_err(|_| {
@@ -2677,6 +2906,14 @@ async fn doc_than_cai_tuy_chon(state: &AppState, req: Request) -> Result<Map<Str
     })?;
     if bytes.is_empty() {
         return Ok(Map::new());
+    }
+    if !la_json {
+        return Err(LoiApi::new(
+            415,
+            "Thân yêu cầu phải là application/json",
+            None,
+            Some("unsupported_media_type"),
+        ));
     }
     let val: Value = serde_json::from_slice(&bytes).map_err(|_| {
         LoiApi::new(
@@ -2762,6 +2999,15 @@ async fn tuyen_nguon_git(State(state): State<AppState>, req: Request) -> Respons
             let doi_nguon = cu.as_ref().is_some_and(|c| {
                 c.repo != cfg.repo || c.nhanh != cfg.nhanh || c.thu_muc != cfg.thu_muc
             });
+            let duong_cfg = duong_an_toan_trong_goc(&state.cau_hinh.data_dir, TEP_CAU_HINH).ok();
+            let cfg_cu_raw = match duong_cfg.as_ref().map(fs::read) {
+                Some(Ok(raw)) => Some(raw),
+                Some(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Some(Err(e)) => {
+                    return gan_no_store(LoiApi::new(500, format!("Không đọc được cấu hình cũ: {e}"), None, Some("store_error")).into_response());
+                }
+                None => None,
+            };
             if let Err(e) = ghi_tep_cong_khai_json(
                 &state.cau_hinh.data_dir,
                 TEP_CAU_HINH,
@@ -2775,11 +3021,24 @@ async fn tuyen_nguon_git(State(state): State<AppState>, req: Request) -> Respons
                 co_token,
                 val_token,
             ) {
+                if let Some(p) = duong_cfg {
+                    let hoan = match cfg_cu_raw {
+                        Some(raw) => ghi_nguyen_tu_quyen(&p, &raw, 0o644),
+                        None => fs::remove_file(&p),
+                    };
+                    if let Err(e2) = hoan {
+                        tracing::warn!(loi = %e2, "Không khôi phục được cấu hình nguồn git cũ sau khi ghi token hỏng");
+                    }
+                }
                 return gan_no_store(e.into_response());
             }
             {
                 let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
                 nb.lan_loi = 0;
+                nb.vua_doi.insert(ID_NGUON_CHINH.to_string());
+                if co_token {
+                    nb.trang_thai.remove("_cho_den");
+                }
                 if doi_nguon {
                     nb.cay_nguon.remove(ID_NGUON_CHINH);
                     nb.trang_thai.clear();
@@ -2943,6 +3202,7 @@ async fn tuyen_nguon_theo_id(
             let doi_nguon = ds[pos].repo != cfg.repo
                 || ds[pos].nhanh != cfg.nhanh
                 || ds[pos].thu_muc != cfg.thu_muc;
+            let cfg_cu = ds[pos].clone();
             ds[pos] = cfg.clone();
             if let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
                 return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
@@ -2953,11 +3213,44 @@ async fn tuyen_nguon_theo_id(
                 co_token,
                 val_token,
             ) {
+                // Lưu token hỏng thì hoàn tác cấu hình; nếu ghi lại lỗi thì trả 500 để báo trạng thái không nhất quán.
+                ds[pos] = cfg_cu;
+                if let Err(e_hoan) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
+                    // Cấu hình mới đã nằm trên đĩa: bỏ đệm của nguồn cũ và hẹn
+                    // đồng bộ lại, lần PUT sau không còn thấy doi_nguon nữa.
+                    if doi_nguon {
+                        let mut nb = state
+                            .nguon_git
+                            .noi_bo
+                            .lock()
+                            .unwrap_or_else(|loi| loi.into_inner());
+                        nb.cay_nguon.remove(&id);
+                        nb.tt_nguon.remove(&id);
+                        nb.lan_dau_nguon.insert(id.clone(), true);
+                        nb.vua_doi.insert(id.clone());
+                        drop(nb);
+                        state.nguon_git.danh_thuc.notify_one();
+                    }
+                    return gan_no_store(
+                        LoiApi::new(
+                            500,
+                            format!("{e}; hoàn tác cấu hình lỗi: {e_hoan}"),
+                            None,
+                            Some("store_error"),
+                        )
+                        .into_response(),
+                    );
+                }
                 return gan_no_store(e.into_response());
             }
             let res = {
                 let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
                 nb.lan_dau_nguon.insert(id.clone(), true);
+                nb.vua_doi.insert(id.clone());
+                // Hạn chờ thuộc về token cũ.
+                if co_token && let Some(tt) = nb.tt_nguon.get_mut(&id) {
+                    tt.remove("_cho_den");
+                }
                 if doi_nguon {
                     nb.cay_nguon.remove(&id);
                     nb.tt_nguon.remove(&id);
@@ -2970,35 +3263,57 @@ async fn tuyen_nguon_theo_id(
                     tt_ref(&nb, &id).unwrap_or(&empty),
                 )
             };
+            if doi_nguon && let Err(e) = state.nguon_git.luu_tt_nguon(&state.cau_hinh.data_dir) {
+                tracing::warn!(loi = %e, "Không lưu được trạng thái nguồn phụ sau khi đổi nguồn");
+            }
             state.nguon_git.danh_thuc.notify_one();
             gan_no_store(Json(res).into_response())
         }
         Method::DELETE => {
             let _guard = state.nguon_git.khoa_async.lock().await;
-            let mut ds = doc_nguon_phu(&state.cau_hinh.data_dir);
+            let ds_cu = doc_nguon_phu(&state.cau_hinh.data_dir);
+            let mut ds = ds_cu.clone();
             let truoc = ds.len();
             ds.retain(|n| n.id != id);
-            if ds.len() == truoc {
-                return gan_no_store(
-                    LoiApi::new(404, format!("không có nguồn git {id:?}"), None, Some("not_found"))
-                        .into_response(),
-                );
-            }
-            if let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
+            let co_nguon = ds.len() != truoc;
+            // Ghi danh sách trước để token còn nguyên nếu ghi hỏng.
+            if co_nguon && let Err(e) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds) {
                 return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
             }
-            let _ = xoa_tep_an_toan(
+            // DELETE lại có thể chỉ còn token sau lần xoá bị gián đoạn.
+            let loi_hoan = match xoa_tep_an_toan(
                 &state.cau_hinh.data_dir,
                 &format!("bi_mat/{TEN_BI_MAT}_{id}.json"),
-            );
+            ) {
+                Ok(false) if !co_nguon => {
+                    return gan_no_store(
+                        LoiApi::new(404, format!("không có nguồn git {id:?}"), None, Some("not_found"))
+                            .into_response(),
+                    );
+                }
+                Ok(_) => None,
+                Err(e) => {
+                    if co_nguon && let Err(e_hoan) = ghi_nguon_phu(&state.cau_hinh.data_dir, &ds_cu) {
+                        // Nguồn đã bị loại trên đĩa: dọn trạng thái trước khi báo lỗi.
+                        Some(format!("{e}; hoàn tác danh sách lỗi: {e_hoan}"))
+                    } else {
+                        return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
+                    }
+                }
+            };
             {
                 let mut nb = state.nguon_git.noi_bo.lock().unwrap_or_else(|e| e.into_inner());
                 nb.tt_nguon.remove(&id);
                 nb.lan_dau_nguon.remove(&id);
                 nb.cay_nguon.remove(&id);
             }
-            state.nguon_git.luu_tt_nguon(&state.cau_hinh.data_dir);
+            if let Err(e) = state.nguon_git.luu_tt_nguon(&state.cau_hinh.data_dir) {
+                tracing::warn!(loi = %e, "Không ghi được nguon_git_trang_thai_nguon.json");
+            }
             state.nguon_git.danh_thuc.notify_one();
+            if let Some(e) = loi_hoan {
+                return gan_no_store(LoiApi::new(500, e, None, Some("store_error")).into_response());
+            }
             gan_no_store(Json(json!({ "ok": true, "id": id })).into_response())
         }
         ref m => loi_405(m, &format!("/api/nguon-git/nguon/{id}"), "PUT, DELETE"),

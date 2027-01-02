@@ -92,3 +92,51 @@ pub fn khoa_khach(tam: &Tam) -> String {
         "bam": bam_sha256(khoa.as_bytes()), "so_luot": 0}]}));
     khoa
 }
+
+/// Ô tách AI giả tự dựng từ `hen` nó vừa trả, để các bài nhắc hẹn đang có vẫn chạy nguyên.
+pub fn o_tach(o: &Value, cau: &str) -> Value {
+    let chu_lap = ["hằng ngày", "mỗi ngày", "mỗi sáng", "hằng tuần", "hằng tháng", "hằng năm"]
+        .into_iter()
+        .find(|c| cau.to_lowercase().contains(c))
+        .map(str::to_string)
+        .unwrap_or_else(|| cau.split_whitespace().next().unwrap_or("nhắc").to_string());
+    let (mut gio, mut phut, mut buoi, mut ngay) = (Value::Null, Value::Null, Value::Null, Value::Null);
+    if let Some(luc) = o["luc"].as_str() {
+        let (ngay_chu, gio_chu) = luc.split_once([' ', 'T']).unwrap_or((luc, ""));
+        let d: Vec<i64> = ngay_chu.split('-').filter_map(|x| x.parse().ok()).collect();
+        let g: Vec<i64> = gio_chu.split(':').filter_map(|x| x.parse().ok()).collect();
+        if d.len() == 3 && g.len() >= 2 {
+            gio = json!(g[0]);
+            phut = json!(g[1]);
+            if (1..=11).contains(&g[0]) {
+                buoi = json!("sáng");
+            }
+            ngay = json!({"kieu": "ngày", "ngay": d[2], "thang": d[1], "nam": d[0], "am": false});
+        }
+    }
+    let lap = match &o["lap"] {
+        Value::String(s) if s.trim() == "ngay" => json!({"chu": chu_lap, "kieu": "ngày", "thu": []}),
+        Value::Array(a) => {
+            let thu: Vec<Value> = a.iter().filter_map(|t| match t.as_str()?.trim().to_uppercase().as_str() {
+                "CN" => Some(json!("cn")),
+                s => s.strip_prefix('T')?.parse::<i64>().ok().map(|n| json!(n)),
+            }).collect();
+            json!({"chu": chu_lap, "kieu": "tuần", "thu": thu})
+        }
+        Value::Object(m) if m["ngay_thang"].is_number() => {
+            if ngay.is_null() {
+                ngay = json!({"kieu": "ngày", "ngay": m["ngay_thang"], "am": false});
+            }
+            json!({"chu": chu_lap, "kieu": "tháng", "thu": []})
+        }
+        _ => Value::Null,
+    };
+    let noidung = if o["noi_dung"].is_string() {
+        o["noi_dung"].clone()
+    } else if o.get("viec").is_some_and(|v| !v.is_null()) {
+        json!("Việc hẹn")
+    } else {
+        Value::Null
+    };
+    json!({"gio": gio, "phut": phut, "kem": false, "buoi": buoi, "sauphut": o["sau_phut"].clone(), "ngay": ngay, "lap": lap, "noidung": noidung})
+}
