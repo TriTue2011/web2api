@@ -47,8 +47,8 @@ impl Token {
         self.co_that |= khac.co_that;
     }
 
-    /// Số liệu cuối một phản hồi, không cộng dồn các khung báo lại cùng một số.
-    /// Số ước tính ở ô riêng; đã có số thật của cùng phản hồi thì bỏ số ước tính.
+    /// Số liệu cuối lượt, không cộng dồn các khung báo lại cùng một số.
+    /// Số ước tính ở ô riêng; đã có số thật của cùng lượt thì bỏ số ước tính.
     pub(crate) fn nhan(&mut self, usage: &Value) {
         if usage.is_null() {
             return;
@@ -73,12 +73,10 @@ impl Token {
     }
 
     fn dung_va_uoc(&self) -> (f64, f64) {
-        // Nhiều phản hồi trong một lượt: phần thật và phần ước của phản hồi khác
-        // cộng cả hai, phần ước vẫn đánh dấu là ước.
-        let uoc = self.uoc_vao.saturating_add(self.uoc_ra) as f64;
         if self.co_that {
-            (self.tong_that as f64 + uoc, uoc)
+            (self.tong_that as f64, 0.0)
         } else {
+            let uoc = self.uoc_vao.saturating_add(self.uoc_ra) as f64;
             (uoc, uoc)
         }
     }
@@ -427,17 +425,7 @@ fn cap_nhat_dot(ban: &mut Map<String, Value>, module_id: &str, kn: &str, ma: u16
     let so = |muc: &Map<String, Value>, k: &str| muc.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     if ly_do == Some(LyDo::HetHanMuc) && !thanh_cong {
         if muc.get("het_luc").and_then(Value::as_i64).is_some() {
-            // Chưa tới giờ hồi thì 429 lặp không ghi đè; đã tới giờ hồi mà thử lại
-            // vẫn hết thì đây là đợt mới hết ngay, ghi mốc mới bên dưới.
-            match muc.get("hoi_luc").and_then(Value::as_i64) {
-                Some(hoi_luc) if bay_gio >= hoi_luc => {
-                    muc.insert("tu_luc".to_owned(), json!(bay_gio));
-                    muc.insert("luot".to_owned(), json!(0));
-                    muc.insert("dung".to_owned(), json!(0));
-                    muc.insert("uoc".to_owned(), json!(0));
-                }
-                _ => return,
-            }
+            return;
         }
         let dung = so(muc, "dung");
         // Chưa đếm được gì mà đã hết (dùng ở ngoài w2a, hay lượt không đo được) thì chưa biết trần.
@@ -847,44 +835,6 @@ mod tests {
         assert_eq!(bc.phuc_vu.as_deref(), Some("tai-khoan-gia"));
         let token = bc.o.lock().expect("khoá").token;
         assert_eq!((token.vao, token.ra), (24, 12));
-    }
-
-    #[test]
-    fn phan_hoi_that_va_phan_hoi_uoc_cong_ca_hai() {
-        let mut that = Token::default();
-        that.nhan(&json!({"prompt_tokens": 40, "completion_tokens": 60}));
-        let mut uoc = Token::default();
-        uoc.nhan(&json!({"prompt_tokens": 10, "completion_tokens": 5, "uoc_tinh": true}));
-        let mut tong = that;
-        tong.cong(uoc);
-        assert_eq!(tong.dung_va_uoc(), (115.0, 15.0));
-        let mut tong = uoc;
-        tong.cong(that);
-        assert_eq!(tong.dung_va_uoc(), (115.0, 15.0));
-    }
-
-    #[test]
-    fn toi_gio_hoi_thu_lai_van_het_thi_ghi_moc_moi() {
-        let d = tam();
-        let ghi = |ma: u16, ly_do: Option<LyDo>, hoi: Option<i64>, luc: i64, token: Token| {
-            ghi_vao_so_dot(&d, "tk-9", "module-gia", true, ma, ly_do, "chat", hoi, luc, token, None).expect("ghi");
-        };
-        let mut t = Token::default();
-        t.nhan(&json!({"prompt_tokens": 50, "completion_tokens": 50}));
-        ghi(200, None, None, 1_000, t);
-        ghi(429, Some(LyDo::HetHanMuc), Some(3_600), 1_020, Token::default());
-        // Chưa tới giờ hồi: mốc cũ giữ nguyên.
-        ghi(429, Some(LyDo::HetHanMuc), Some(10), 1_030, Token::default());
-        let so = doc_so_luong_dung(&d);
-        let dot = &so["tk-9"]["dot"]["module-gia|chat"];
-        assert_eq!((&dot["het_luc"], &dot["hoi_luc"]), (&json!(1_020), &json!(4_620)));
-        // Đúng giờ hồi thử lại vẫn hết: ghi mốc mới, trần cũ còn, đợt mới chưa dùng.
-        ghi(429, Some(LyDo::HetHanMuc), Some(600), 4_620, Token::default());
-        let so = doc_so_luong_dung(&d);
-        let dot = &so["tk-9"]["dot"]["module-gia|chat"];
-        assert_eq!((&dot["het_luc"], &dot["hoi_luc"], &dot["tran"], &dot["dung"]),
-            (&json!(4_620), &json!(5_220), &json!(100), &json!(0)));
-        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[tokio::test]

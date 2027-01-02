@@ -882,7 +882,7 @@ impl HomeAssistant {
         };
         match lo.unwrap_or_else(|_| Err("quá 3 giây".into())) {
             Ok((lo, vat_ly)) => {
-                ds.lo = lo;
+                ds.lo = lo_da_doc(lo);
                 // Sổ hỏng/quá hạn: giữ bảng vật lý đọc lần trước.
                 ds.vat_ly = vat_ly.unwrap_or_else(|| dem.as_ref().map(|d| d.1.vat_ly.clone()).unwrap_or_default());
             }
@@ -992,7 +992,7 @@ impl HomeAssistant {
             })
             .collect();
         let mut ra = json!({
-            "lo_dien": (!nha.lo.is_empty()).then(|| nha.lo.contains(eid)),
+            "lo_dien": (!nha.lo.is_empty()).then(|| !eid.is_empty() && nha.lo.contains(eid)),
             "id": format!("{}.{eid}", self.tien_to),
             "ten": ten.unwrap_or_else(|| sach(eid, 100)),
             "loai": mien,
@@ -1515,33 +1515,22 @@ impl HomeAssistant {
         let khong_co = "Không thấy automation có mã này.";
         match (eid, viec) {
             (DOC_AUTOMATION, "xem_automation") => {
-                let (_, ds) = self.doc_states(true).await?;
-                // Trần tính sau khi lọc miền cần dùng: nhóm điều khiển được và automation.
-                let so_can_dung = ds.iter().filter(|s| {
-                    s["entity_id"].as_str().and_then(|e| e.split_once('.')).is_some_and(|(mien, _)| {
-                        mien == "automation" || self.nhom.iter().any(|n| n == mien)
-                    })
-                }).take(SO_THUC_THE_TOI_DA + 1).count();
-                if so_can_dung > SO_THUC_THE_TOI_DA {
-                    return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
-                }
-                let danh_sach: Vec<Value> = ds.iter().filter_map(|s| {
-                    let ma = s["entity_id"].as_str()?.strip_prefix("automation.")?;
-                    let a = &s["attributes"];
-                    Some(json!({
-                        "ten": sach(a["friendly_name"].as_str().unwrap_or(ma), 100),
-                        "id": a["id"].as_str(), "trang_thai": sach(s["state"].as_str().unwrap_or("unknown"), 30),
-                    }))
-                }).take(SO_THUC_THE_TOI_DA + 1).collect();
-                if danh_sach.len() > SO_THUC_THE_TOI_DA {
-                    return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
-                }
-                let mut ra = json!({"ok": true, "danh_sach": danh_sach});
+                // Xem theo mã đọc thẳng cấu hình của mã đó, không qua danh sách nên không vướng trần thực thể.
                 if let Some(id) = id {
-                    ra["id"] = json!(id);
-                    ra["cau_hinh"] = self.doc_automation(id).await?.ok_or(khong_co)?;
+                    let cau_hinh = self.doc_automation(id).await?.ok_or(khong_co)?;
+                    // Danh sách chỉ là phần phụ: dưới trần giữ nguyên như cũ, vượt trần lọc đúng mã này,
+                    // không đọc được trạng thái thì để rỗng chứ không làm hỏng lệnh xem cấu hình.
+                    let danh_sach = match self.doc_states(true).await {
+                        Ok((_, ds)) => danh_sach_automation(&ds, &self.nhom, None)
+                            .or_else(|_| danh_sach_automation(&ds, &self.nhom, Some(id)))
+                            .unwrap_or_default(),
+                        Err(_) => Vec::new(),
+                    };
+                    return Ok(json!({"ok": true, "danh_sach": danh_sach, "id": id, "cau_hinh": cau_hinh}));
                 }
-                Ok(ra)
+                let (_, ds) = self.doc_states(true).await?;
+                let danh_sach = danh_sach_automation(&ds, &self.nhom, None)?;
+                Ok(json!({"ok": true, "danh_sach": danh_sach}))
             }
             (DOC_AUTOMATION, "soan_automation") => {
                 let cu = match id {
@@ -1747,8 +1736,9 @@ impl Loa for HomeAssistant {
 
     fn phat_nhac(&self, lenh: LenhNhac) -> BoxFuture<'_, Result<(), String>> {
         Box::pin(async move {
-            let ma = self.goi(Method::POST, "/api/template", Some(&json!({"template": MAU_TRINH_PHAT}))).await?;
-            let ma = chon_trinh_phat(&ma)?;
+            let tho = self.goi(Method::POST, "/api/template", Some(&json!({"template": MAU_TRINH_PHAT}))).await?;
+            // Mọi lệnh, kể cả dừng, chỉ gửi khi có đúng một cấu hình.
+            let ma = chon_trinh_phat(&tho)?;
             let (dich_vu, mut than) = match lenh {
                 LenhNhac::Phat { nguon, bai, loa, phien, them_loa, playlist, cach } => {
                     let mut than = kem_cach(json!({"source": nguon, "target": bai, "entity_id": loa, "join": them_loa}), &cach);
@@ -1799,12 +1789,67 @@ impl Loa for HomeAssistant {
     }
 }
 
+/// Danh sách automation trả ra. Trần chỉ áp cho danh sách; xem một automation theo mã thì lọc đúng mã đó,
+/// nhà có quá trần thực thể vẫn xem được.
+fn danh_sach_automation(ds: &[Value], nhom: &[String], id: Option<&str>) -> Result<Vec<Value>, String> {
+    if id.is_none() {
+        // Trần tính sau khi lọc miền cần dùng: nhóm điều khiển được và automation.
+        let so_can_dung = ds.iter().filter(|s| {
+            s["entity_id"].as_str().and_then(|e| e.split_once('.')).is_some_and(|(mien, _)| {
+                mien == "automation" || nhom.iter().any(|n| n == mien)
+            })
+        }).take(SO_THUC_THE_TOI_DA + 1).count();
+        if so_can_dung > SO_THUC_THE_TOI_DA {
+            return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
+        }
+    }
+    let danh_sach: Vec<Value> = ds.iter().filter_map(|s| {
+        let ma = s["entity_id"].as_str()?.strip_prefix("automation.")?;
+        let a = &s["attributes"];
+        Some(json!({
+            "ten": sach(a["friendly_name"].as_str().unwrap_or(ma), 100),
+            "id": a["id"].as_str(), "trang_thai": sach(s["state"].as_str().unwrap_or("unknown"), 30),
+        }))
+    }).filter(|a| id.is_none_or(|id| a["id"].as_str() == Some(id))).take(SO_THUC_THE_TOI_DA + 1).collect();
+    if id.is_none() && danh_sach.len() > SO_THUC_THE_TOI_DA {
+        return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
+    }
+    Ok(danh_sach)
+}
+
+/// Đọc thành công mà không mục nào lộ diện thì ghi dấu mã rỗng (mã thực thể thật không bao giờ rỗng):
+/// tập rỗng trần nghĩa là chưa đọc được lần nào, còn tập có dấu nghĩa là rỗng thật nên mọi mục đều không lộ diện.
+fn lo_da_doc(mut lo: HashSet<String>) -> HashSet<String> {
+    if lo.is_empty() {
+        lo.insert(String::new());
+    }
+    lo
+}
+
+fn ds_trinh_phat(tho: &[u8]) -> Vec<String> {
+    serde_json::from_slice::<Vec<String>>(tho).unwrap_or_default()
+}
+
 fn chon_trinh_phat(tho: &[u8]) -> Result<String, String> {
-    let mut ds = serde_json::from_slice::<Vec<String>>(tho).unwrap_or_default();
+    let mut ds = ds_trinh_phat(tho);
     if ds.len() > 1 {
         return Err("Có nhiều cấu hình «TriTue YouTube Player», cần chọn một cấu hình bằng cách chỉ bật cấu hình muốn dùng trong mục Thiết bị và dịch vụ của Home Assistant.".into());
     }
     ds.pop().ok_or_else(|| "Home Assistant chưa cài tích hợp «TriTue YouTube Player» nên chưa phát ra loa được.".into())
+}
+
+#[cfg(test)]
+#[test]
+fn lo_rong_that_khac_chua_doc_duoc() {
+    // Chưa đọc được: tập rỗng trần, `mo_ta` trả null và `khong_lo_dien` không ẩn mục nào theo danh sách này.
+    assert!(HashSet::<String>::new().is_empty());
+    // Đọc thành công rỗng thật: có dấu đã đọc, không chứa mã thật nào nên mọi mục là không lộ diện.
+    let rong_that = lo_da_doc(HashSet::new());
+    assert!(!rong_that.is_empty());
+    assert!(!rong_that.contains("light.thu"));
+    // Đọc thành công có mục: giữ nguyên, không thêm dấu.
+    let co_muc = lo_da_doc(HashSet::from(["light.thu".to_string()]));
+    assert_eq!(co_muc, HashSet::from(["light.thu".to_string()]));
 }
 
 #[cfg(test)]
@@ -1814,6 +1859,20 @@ fn khong_tu_chon_cau_hinh_phat_nhac_dau_tien() {
     for ds in [br#"["thu_a","thu_b"]"#, br#"["thu_b","thu_a"]"#] {
         assert!(chon_trinh_phat(ds).expect_err("phải chọn cấu hình").contains("cần chọn"));
     }
+    // Lệnh dừng phiên dùng cả danh sách cấu hình để thử tới đúng phiên.
+    assert_eq!(ds_trinh_phat(br#"["thu_a","thu_b"]"#), ["thu_a", "thu_b"]);
+}
+
+#[cfg(test)]
+#[test]
+fn xem_automation_theo_ma_khong_bi_tran_danh_sach() {
+    let mut ds = vec![json!({"entity_id": "light.den", "state": "on", "attributes": {}}); SO_THUC_THE_TOI_DA + 1];
+    ds.push(json!({"entity_id": "automation.chao", "state": "on", "attributes": {"id": "chao1", "friendly_name": "Chào"}}));
+    let nhom = vec!["light".to_string()];
+    assert!(danh_sach_automation(&ds, &nhom, None).is_err(), "danh sách vẫn bị trần");
+    let mot = danh_sach_automation(&ds, &nhom, Some("chao1")).expect("xem theo mã không bị trần");
+    assert_eq!(mot.len(), 1);
+    assert_eq!(mot[0]["id"], "chao1");
 }
 
 fn kem_cach(mut than: Value, cach: &CachPhat) -> Value {
@@ -2061,11 +2120,48 @@ mod kiem_doc_lai {
             .collect();
         let app = Router::new().route("/api/states", get(move || async move { Json(ds) }));
         let ha = nha_gia_kiem_loa(app).await;
-        for ts in [json!({}), json!({"id": "thu_5000"})] {
-            let loi = ha.automation(DOC_AUTOMATION, "xem_automation", ts.as_object().expect("tham số"))
-                .await.expect_err("không trả danh sách thiếu");
-            assert_eq!(loi, "Danh sách Home Assistant vượt giới hạn 5000 thực thể.");
-        }
+        let loi = ha.automation(DOC_AUTOMATION, "xem_automation", &Map::new())
+            .await.expect_err("không trả danh sách thiếu");
+        assert_eq!(loi, "Danh sách Home Assistant vượt giới hạn 5000 thực thể.");
+
+        // Xem theo mã đọc thẳng cấu hình của mã đó: instance này không có /api/states.
+        let app = Router::new().route("/api/config/automation/config/thu_5000", get(|| async {
+            Json(json!({
+                "alias": "Thu 5000", "mode": "single",
+                "triggers": [], "conditions": [], "actions": [],
+            }))
+        }));
+        let ha = nha_gia_kiem_loa(app).await;
+        let ts = json!({"id": "thu_5000"});
+        let ra = ha.automation(DOC_AUTOMATION, "xem_automation", ts.as_object().expect("tham số"))
+            .await.expect("đọc thẳng cấu hình theo mã");
+        assert_eq!(ra["danh_sach"], json!([]));
+        assert_eq!(ra["id"], "thu_5000");
+        assert_eq!(ra["cau_hinh"]["alias"], "Thu 5000");
+    }
+
+    #[tokio::test]
+    async fn xem_automation_theo_ma_nha_qua_tran_van_co_muc_trong_danh_sach() {
+        let ds: Vec<Value> = (0..5_001)
+            .map(|i| json!({
+                "entity_id": format!("automation.thu_{i}"), "state": "on",
+                "attributes": {"id": format!("thu_{i}"), "friendly_name": format!("Thu {i}")}
+            }))
+            .collect();
+        let app = Router::new()
+            .route("/api/states", get(move || async move { Json(ds) }))
+            .route("/api/config/automation/config/thu_5000", get(|| async {
+                Json(json!({
+                    "alias": "Thu 5000", "mode": "single",
+                    "triggers": [], "conditions": [], "actions": [],
+                }))
+            }));
+        let ha = nha_gia_kiem_loa(app).await;
+        let ts = json!({"id": "thu_5000"});
+        let ra = ha.automation(DOC_AUTOMATION, "xem_automation", ts.as_object().expect("tham số"))
+            .await.expect("xem theo mã khi nhà quá trần");
+        assert_eq!(ra["cau_hinh"]["alias"], "Thu 5000");
+        assert_eq!(ra["danh_sach"], json!([{"id": "thu_5000", "ten": "Thu 5000", "trang_thai": "on"}]));
     }
 
     #[tokio::test]

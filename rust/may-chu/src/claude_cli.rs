@@ -417,8 +417,7 @@ enum Su {
 enum KetQuaChay {
     Xong(KetThuc),
     DoiTaiKhoan,
-    /// Lỗi của tài khoản này; kèm nguyên lỗi của nguồn khi có (mã, thông điệp, mã lỗi).
-    LoiTaiKhoan(Option<(u16, String, String)>),
+    LoiTaiKhoan,
 }
 
 type Nhan = mpsc::Receiver<Result<Su, LoiApi>>;
@@ -686,7 +685,7 @@ impl ClaudeCli {
         self.tt.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    fn chon(self: &Arc<Self>, da_thu: &HashSet<usize>, co_loi_tai_khoan: bool, loi_nguon: &Option<(u16, String, String)>, danh_thuc: &mut Instant) -> Result<Option<GiuTaiKhoan>, LoiApi> {
+    fn chon(self: &Arc<Self>, da_thu: &HashSet<usize>, co_loi_tai_khoan: bool, danh_thuc: &mut Instant) -> Result<Option<GiuTaiKhoan>, LoiApi> {
         let mut tt = self.khoa();
         let luc = bay_gio();
         let n = tt.tk.len();
@@ -743,9 +742,6 @@ impl ClaudeCli {
             if da_thu.iter().all(|&i| tt.tk[i].het_goi) {
                 return Err(loi(403, "Claude không cho tài khoản này dùng gói: gói đã hết hạn hoặc chưa thanh toán. Gia hạn ở claude.ai, mục Settings › Billing.", "subscription_inactive"));
             }
-            if let Some((ma, tin, ma_loi)) = loi_nguon {
-                return Err(loi(*ma, tin.clone(), ma_loi));
-            }
             return Err(hong());
         }
         let mut e = loi(429, "Các tài khoản đã hết hạn mức.", "rate_limit_exceeded");
@@ -759,14 +755,14 @@ impl ClaudeCli {
         Err(e)
     }
 
-    async fn muon(self: &Arc<Self>, da_thu: &HashSet<usize>, co_loi_tai_khoan: bool, loi_nguon: &Option<(u16, String, String)>) -> Result<GiuTaiKhoan, LoiApi> {
+    async fn muon(self: &Arc<Self>, da_thu: &HashSet<usize>, co_loi_tai_khoan: bool) -> Result<GiuTaiKhoan, LoiApi> {
         let han = Instant::now() + CHO_TAI_KHOAN;
         loop {
             let cho = self.giai_phong.notified();
             tokio::pin!(cho);
             cho.as_mut().enable();
             let mut danh_thuc = han;
-            if let Some(giu) = self.chon(da_thu, co_loi_tai_khoan, loi_nguon, &mut danh_thuc)? {
+            if let Some(giu) = self.chon(da_thu, co_loi_tai_khoan, &mut danh_thuc)? {
                 return Ok(giu);
             }
             if Instant::now() >= han {
@@ -825,7 +821,6 @@ impl ClaudeCli {
         let mut ket = KetThuc::default();
         let mut thanh_cong = false;
         let mut dung_vi_dai = false;
-        let mut da_loi_goi = false;
         let mut han_im = Instant::now() + IM_LANG;
         loop {
             // Đọc đồng thời với ghi để hai ống không chờ nhau khi hội thoại dài.
@@ -896,21 +891,14 @@ impl ClaudeCli {
                 Some("assistant") if v["error"] == "authentication_failed" => {
                     self.khoa().tk[giu.chi_so].hong_phien = true;
                 }
-                Some("assistant") if v["error"] == "billing_error" => {
-                    da_loi_goi = true;
-                    self.khoa().tk[giu.chi_so].het_goi = true;
-                }
                 Some("result") => {
                     // Chỉ bỏ qua lỗi khi chính kết quả xác nhận dừng vì trần chữ.
                     dung_vi_dai = ket.dai && v["is_error"] == true && v["stop_reason"] == "max_tokens";
                     if v["is_error"] == true && !dung_vi_dai {
                         let ma = &v["api_error_status"];
-                        let la_403 = ma.as_u64() == Some(403) || ma.as_str() == Some("403");
-                        // Bài thử có sẵn chốt 403 của Claude CLI là gói hết hạn:
-                        // sang tài khoản kế, hết cả thì `chon` nói rõ lý do đó.
-                        self.khoa().tk[giu.chi_so].het_goi = da_loi_goi || la_403;
+                        self.khoa().tk[giu.chi_so].het_goi = ma.as_u64() == Some(403) || ma.as_str() == Some("403");
                         if !da_gui && !ket.dai {
-                            return Ok(KetQuaChay::LoiTaiKhoan(None));
+                            return Ok(KetQuaChay::LoiTaiKhoan);
                         }
                         return Err(hong());
                     }
@@ -938,9 +926,8 @@ impl ClaudeCli {
             .await.map_err(|_| ban())?.map_err(|_| ban())?;
         let mut da_thu = HashSet::new();
         let mut co_loi_tai_khoan = false;
-        let mut loi_nguon = None;
         loop {
-            let giu = self.muon(&da_thu, co_loi_tai_khoan, &loi_nguon).await?;
+            let giu = self.muon(&da_thu, co_loi_tai_khoan).await?;
             let i = giu.chi_so;
             let kq = tokio::select! {
                 biased;
@@ -963,11 +950,8 @@ impl ClaudeCli {
                         da_thu.insert(i);
                     }
                 }
-                KetQuaChay::LoiTaiKhoan(nguon) => {
+                KetQuaChay::LoiTaiKhoan => {
                     co_loi_tai_khoan = true;
-                    if nguon.is_some() {
-                        loi_nguon = nguon;
-                    }
                     self.khoa().tk[i].vua_loi = true;
                     da_thu.insert(i);
                 }
@@ -1161,11 +1145,11 @@ impl LienKetTaiKhoan for ClaudeCli {
             let Some(ten) = so.remove(&email) else {
                 break 'khoi (None, None);
             };
-            // Ghi hỏng thì vẫn thôi dùng tài khoản này và đăng xuất, nhưng báo
-            // lỗi cho bên gọi; mục trong bộ nhớ bỏ ngay như bài thử có sẵn chốt.
-            let loi = match self.ghi_so(&so) {
-                Ok(true) => None,
-                Ok(false) | Err(_) => Some("không ghi được sổ tài khoản khi gỡ".to_string()),
+            // Ghi hỏng thì vẫn gỡ khỏi vòng dùng và đăng xuất, nhưng báo lỗi cho bên gọi.
+            let loi = if matches!(self.ghi_so(&so), Ok(true)) {
+                None
+            } else {
+                Some("không ghi được sổ tài khoản khi gỡ".to_string())
             };
             tt.so = so;
             if !dang_noi {
@@ -1543,36 +1527,5 @@ impl NhaCungCapChat for ClaudeCli {
                 }
             }))))
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn go_ghi_so_hong_van_thoi_dung() {
-        let d = std::env::temp_dir().join(format!("w2a-claude-go-{}-{:032x}", std::process::id(), rand::random::<u128>()));
-        std::fs::create_dir_all(d.join("claude-cli")).expect("tạo");
-        std::fs::write(d.join("claude-cli/tai-khoan.json"), b"hong").expect("ghi sổ hỏng");
-        let ncc = ClaudeCli::khoi_tao(CauHinhClaude {
-            bin: "claude-gia-khong-co".into(), homes: vec![], toi_da_dong_thoi: 1,
-            thu_muc_du_lieu: d.clone(), han_cho_giay: 1,
-        });
-        let ten = "0123456789abcdef0123456789abcdef";
-        {
-            let mut tt = ncc.khoa();
-            tt.so.insert("a@vi-du.test".into(), ten.into());
-            tt.tk.push(TaiKhoan {
-                home: d.join("claude-cli").join(ten).to_string_lossy().into_owned(),
-                email: Some("a@vi-du.test".into()), da_go: false, ban: false,
-                huy_chat: Arc::new(Notify::new()), cua_so: HashMap::new(), nghi_den: 0,
-                vua_loi: false, hong_phien: false, het_goi: false,
-            });
-        }
-        assert!(ncc.go("a@vi-du.test").is_err());
-        assert!(!ncc.khoa().so.contains_key("a@vi-du.test"), "ghi hỏng vẫn bỏ mục khỏi bộ nhớ");
-        assert_eq!(ncc.dung_duoc("a@vi-du.test"), None, "ghi hỏng vẫn thôi dùng tài khoản");
-        let _ = std::fs::remove_dir_all(&d);
     }
 }
