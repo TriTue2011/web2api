@@ -202,8 +202,8 @@ impl ThoiTiet {
             // Nơi mặc định thường là nơi ở: không đưa tên cho AI bên ngoài hay vào nhóm chat.
             (cho.ten, khac) = ("nơi mặc định".into(), Vec::new());
         }
-        // Xin thêm một ngày để dãy theo giờ đủ 24 mốc kể từ giờ hiện tại; phần theo ngày vẫn cắt đúng số ngày đã xin.
-        let ngay = if so_lieu && so_ngay < 16 { so_ngay + 1 } else { so_ngay }.to_string();
+        // Giữ đúng số ngày người gọi xin ở lượt đầu; dãy theo giờ thiếu thì xin bù riêng ở dưới.
+        let ngay = so_ngay.to_string();
         let mut hoi_du_bao = vec![
             ("latitude", cho.vi_do.as_str()),
             ("longitude", cho.kinh_do.as_str()),
@@ -258,9 +258,30 @@ impl ThoiTiet {
         if so_lieu {
             // Số nguồn không có thì null, không điền 0 và không bỏ cả dòng.
             let so = |v: &Value| if v.is_number() { v.clone() } else { Value::Null };
-            let h = &v["hourly"];
+            let mut h = v["hourly"].clone();
             let moc = n["time"].as_str().and_then(|t| t.get(..13));
-            let bat_dau = moc.and_then(|moc| h["time"].as_array()?.iter().position(|t| t.as_str().is_some_and(|t| t.get(..13) == Some(moc))));
+            let tim_bat_dau = |h: &Value| moc.and_then(|moc| h["time"].as_array()?.iter().position(|t| t.as_str().is_some_and(|t| t.get(..13) == Some(moc))));
+            let mut bat_dau = tim_bat_dau(&h);
+            let con = bat_dau.and_then(|dau| h["time"].as_array().map(|ds| ds.len().saturating_sub(dau))).unwrap_or(0);
+            if moc.is_some() && con < 24 && so_ngay < 16 {
+                // Chỉ xin thêm một ngày khi dãy giờ từ giờ hiện tại thật sự chưa đủ 24 mốc,
+                // để lượt đầu giữ nguyên hợp đồng `forecast_days` theo số ngày đã xin.
+                let ngay_them = (so_ngay + 1).to_string();
+                if let Ok(v_them) = self.goi(&self.du_bao, "/v1/forecast", &[
+                    ("latitude", cho.vi_do.as_str()),
+                    ("longitude", cho.kinh_do.as_str()),
+                    ("hourly", "temperature_2m,weather_code,precipitation_probability"),
+                    ("forecast_days", ngay_them.as_str()),
+                    ("timezone", "auto"),
+                ]).await {
+                    let dau_them = tim_bat_dau(&v_them["hourly"]);
+                    let con_them = dau_them.and_then(|dau| v_them["hourly"]["time"].as_array().map(|ds| ds.len().saturating_sub(dau))).unwrap_or(0);
+                    if con_them > con {
+                        h = v_them["hourly"].clone();
+                        bat_dau = dau_them;
+                    }
+                }
+            }
             let gio: Vec<Value> = match (h["time"].as_array(), bat_dau) {
                 (Some(ds_gio), Some(dau)) => ds_gio.iter().skip(dau).take(24).enumerate().map(|(j, t)| json!({
                     "luc": t.as_str(), "ma": so(&h["weather_code"][dau + j]),

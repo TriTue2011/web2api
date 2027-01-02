@@ -53,17 +53,26 @@ pub(crate) fn da_giu_cho() -> bool {
 
 type Doi = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 
-/// Tin `user` cuối chỉ có chữ (chuỗi, hoặc các khối `text`/`refusal`): câu kèm ảnh/tệp đi thẳng vào model, không qua trợ lý.
-fn tin_cuoi_chi_chu(than: &Value) -> bool {
-    let tin = than["messages"].as_array().map_or(&[][..], Vec::as_slice);
-    let chi_chu = |m: &Value| match &m["content"] {
-        Value::String(_) => true,
-        Value::Array(a) => !a.is_empty() && a.iter().all(|k| matches!(k["type"].as_str(), Some("text" | "refusal"))),
-        _ => false,
-    };
-    // Trợ lý chỉ nhận câu cuối: câu ngay sau ảnh hay tệp là hỏi về nó, phải để chính model đọc.
-    let mut hai = tin.iter().rev().filter(|m| m["role"].as_str() == Some("user")).take(2).peekable();
-    hai.peek().is_some() && hai.all(chi_chu)
+/// Chữ của một tin chỉ có chữ (chuỗi, hoặc các khối `text`/`refusal`); tin kèm ảnh, tệp là `None`.
+fn chi_chu(tin: &Value) -> Option<String> {
+    match &tin["content"] {
+        Value::String(s) => Some(s.clone()),
+        Value::Array(a) if !a.is_empty() && a.iter().all(|k| matches!(k["type"].as_str(), Some("text" | "refusal"))) => Some(chu_trong(a)),
+        _ => None,
+    }
+}
+
+fn chu_trong(khoi: &[Value]) -> String {
+    khoi.iter().filter_map(|k| k["text"].as_str()).collect::<Vec<_>>().join("\n")
+}
+
+/// Câu cuối chỉ có chữ, và lời đi kèm tệp nếu tin `user` ngay trước nó có tệp. Câu kèm ảnh/tệp thì `None`: đi thẳng vào model.
+fn cau_chi_chu(than: &Value) -> Option<(String, Option<String>)> {
+    let tin = than["messages"].as_array()?;
+    let mut nguoi = tin.iter().rev().filter(|m| m["role"].as_str() == Some("user"));
+    let cau = chi_chu(nguoi.next()?)?;
+    let tep = nguoi.next().filter(|m| chi_chu(m).is_none()).map(|m| m["content"].as_array().map(|a| chu_trong(a)).unwrap_or_default());
+    Some((cau, tep))
 }
 
 /// Máy AI chạy trong nhà: quản trị đã khai là máy AI tại nhà VÀ mọi địa chỉ của nó đều trong mạng nhà. Chỉ xét địa chỉ thì chưa đủ:
@@ -92,16 +101,27 @@ pub(crate) async fn tim(state: &AppState, snap: &ThongTinSnapshot, danh_tinh: &D
     if let Some(m) = ds.iter().find(|m| m.ma_model() == model) {
         return Some((m.clone(), String::new()));
     }
-    if !danh_tinh.id.starts_with("nguoi_dung:") || !tin_cuoi_chi_chu(than) {
+    if !danh_tinh.id.starts_with("nguoi_dung:") {
         return None;
     }
+    let (cau, tep) = cau_chi_chu(than)?;
     // Model phải đang bật: không thì để đường thường nói đúng lý do.
     if !crate::tuyen::tao_danh_sach_models(snap, danh_tinh).iter().any(|m| m["id"] == model) {
         return None;
     }
     let tien_to = model.split_once('/')?.0;
     let may = snap.tu_xa.values().find(|t| t.tien_to == tien_to)?;
-    may_trong_nha(may).await.then(|| ds.into_iter().next()).flatten().map(|m| (m, model.to_string()))
+    if !may_trong_nha(may).await {
+        return None;
+    }
+    let tro_ly = ds.into_iter().next()?;
+    // Trợ lý chỉ nhận câu cuối, không thấy tệp của lượt trước: câu hỏi tiếp về tệp đó phải để chính model đọc.
+    if let Some(truoc) = tep
+        && crate::module_rust::can_mo_lai_tep(state, model, &truoc, &cau).await
+    {
+        return None;
+    }
+    Some((tro_ly, model.to_string()))
 }
 
 fn loi_dau_vao(tin: &str) -> LoiApi {
@@ -264,12 +284,15 @@ mod tests {
     }
 
     #[test]
-    fn cau_ngay_sau_anh_van_de_chinh_model_doc() {
+    fn cau_chi_chu_neu_ro_luot_truoc_co_tep() {
         let anh = json!({"role": "user", "content": [{"type": "text", "text": "đây"}, {"type": "image_url", "image_url": {"url": "x"}}]});
         let chu = |s: &str| json!({"role": "user", "content": s});
-        let c = |v: Value| tin_cuoi_chi_chu(&json!({"messages": v}));
-        assert!(!c(json!([])) && !c(json!([anh])) && !c(json!([anh, {"role": "assistant", "content": "a"}, chu("trong ảnh có gì")])));
-        assert!(c(json!([chu("a")])) && c(json!([anh, chu("a"), chu("b")])));
+        let c = |v: Value| cau_chi_chu(&json!({"messages": v}));
+        let ra = |cau: &str, tep: Option<&str>| Some((cau.to_string(), tep.map(str::to_string)));
+        assert!(c(json!([])).is_none() && c(json!([anh])).is_none());
+        assert_eq!(c(json!([anh, {"role": "assistant", "content": "a"}, chu("b")])), ra("b", Some("đây")));
+        assert_eq!(c(json!([chu("a")])), ra("a", None));
+        assert_eq!(c(json!([anh, chu("a"), chu("b")])), ra("b", None));
     }
 
     #[test]

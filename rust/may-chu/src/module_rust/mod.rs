@@ -13,6 +13,7 @@ mod may_tinh;
 pub mod chi_tieu;
 mod chu_viet_tat;
 mod cong_ai;
+pub(crate) use cong_ai::can_mo_lai_tep;
 pub mod cong_nha;
 pub mod dich;
 mod dich_vu_phu;
