@@ -1138,6 +1138,7 @@ pub(crate) fn xoa_ket_qua_dang_nhap_best_effort(
     bo_giai_ma: &dyn BoGiaiMaKhoa,
     id: &str,
 ) {
+    let _khoa_so = super::may_dang_nhap::khoa_so_ket_qua();
     let Ok(Some(Value::Object(mut map))) =
         doc_tep_bi_mat_rel_json(cau_hinh, REL_KET_QUA_DANG_NHAP, bo_giai_ma)
     else {
@@ -1468,24 +1469,96 @@ pub(crate) fn dung_thong_ke_14_ngay(so_luong: &Map<String, Value>, id: &str, now
     })
 }
 
-pub(crate) fn han_muc_theo_duong(so_luong: &Map<String, Value>, id: &str, duong: &str) -> Value {
-    if duong != "codex" {
-        return Value::String("khong_biet".to_owned());
-    }
-    let Some(hm) = lay_han_muc_tu_so(so_luong, id) else {
-        return Value::String("khong_biet".to_owned());
+fn dot_cua(so_luong: &Map<String, Value>, id: &str) -> Vec<(String, String, Map<String, Value>)> {
+    let Some(dot) = so_luong.get(id.trim()).and_then(Value::as_object)
+        .and_then(|b| b.get("dot")).and_then(Value::as_object)
+    else {
+        return Vec::new();
     };
-    let mut rieng = Map::new();
-    for (k, v) in hm {
-        if k.starts_with("codex_") {
-            rieng.insert(k, v);
+    let mut ra: Vec<_> = dot.iter().filter_map(|(k, v)| {
+        let (module, kn) = k.split_once('|')?;
+        Some((module.to_owned(), kn.to_owned(), v.as_object()?.clone()))
+    }).collect();
+    ra.sort_by(|a, b| (&a.0, &a.1).cmp(&(&b.0, &b.1)));
+    ra
+}
+
+fn so_cua(muc: &Map<String, Value>, k: &str) -> f64 {
+    muc.get(k).and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+/// Còn hết lượt không: nguồn đã cho giờ hồi mà giờ ấy qua rồi thì thôi báo hết.
+fn con_het(muc: &Map<String, Value>, bay_gio: i64) -> bool {
+    muc.get("het_luc").and_then(Value::as_i64).is_some()
+        && muc.get("hoi_luc").and_then(Value::as_i64).is_none_or(|g| g > bay_gio)
+}
+
+/// Số đã dùng của đợt đang chạy; đợt cũ hết rồi và đã qua giờ hồi thì đợt mới chưa dùng gì.
+fn dung_dot(muc: &Map<String, Value>, bay_gio: i64) -> f64 {
+    if muc.get("het_luc").and_then(Value::as_i64).is_some() && !con_het(muc, bay_gio) { 0.0 } else { so_cua(muc, "dung") }
+}
+
+fn so_hien(so: f64) -> Value {
+    if so.fract() == 0.0 && so.abs() <= 9_007_199_254_740_992.0 {
+        json!(so as i64)
+    } else {
+        json!(so)
+    }
+}
+
+pub(crate) fn han_muc_theo_duong(so_luong: &Map<String, Value>, id: &str, duong: &str) -> Value {
+    if duong == "codex"
+        && let Some(hm) = lay_han_muc_tu_so(so_luong, id)
+    {
+        let mut rieng = Map::new();
+        for (k, v) in hm {
+            if k.starts_with("codex_") {
+                rieng.insert(k, v);
+            }
+        }
+        if !rieng.is_empty() {
+            return Value::Object(rieng);
         }
     }
-    if rieng.is_empty() {
-        Value::String("khong_biet".to_owned())
-    } else {
-        Value::Object(rieng)
+    let hop = |module: &str| {
+        module == duong
+            || module.starts_with(&format!("{duong}-"))
+            || module.starts_with(&format!("{duong}_"))
+            || (duong == "web" && module.contains("web"))
+            || (duong == "codex" && module.contains("codex"))
+    };
+    // Trang hiện dòng này như hạn mức hỏi đáp: hết lượt ảnh hay video không được thành hết cả tài khoản.
+    let ds: Vec<_> = dot_cua(so_luong, id).into_iter().filter(|(module, kn, _)| kn == "chat" && hop(module)).collect();
+    if ds.is_empty() {
+        return Value::String("khong_biet".to_owned());
     }
+    let bay_gio = unix_now_secs();
+    let (mut dung, mut tran, mut co_tran, mut luot, mut hoi_luc, mut het) = (0.0, 0.0, true, 0_u64, None::<i64>, false);
+    for (_, _, muc) in &ds {
+        luot = luot.saturating_add(muc.get("luot").and_then(Value::as_u64).unwrap_or(0));
+        if con_het(muc, bay_gio) {
+            het = true;
+            hoi_luc = hoi_luc.max(muc.get("hoi_luc").and_then(Value::as_i64));
+        }
+        dung += dung_dot(muc, bay_gio);
+        match muc.get("tran").and_then(Value::as_f64) {
+            Some(t) => tran += t,
+            None => co_tran = false,
+        }
+    }
+    let pct = if het {
+        json!(100)
+    } else if co_tran && tran > 0.0 {
+        so_hien((dung / tran * 100.0).min(100.0))
+    } else {
+        Value::Null
+    };
+    json!({
+        "goi": duong, "da_dung_pct": pct,
+        "hoi_luc": hoi_luc.map_or(Value::Null, |g| json!(g)),
+        "het": het, "luot": luot, "token": so_hien(dung), "luc_do": lan_dung_cuoi_tu_so(so_luong, id),
+        "uoc_luong": true
+    })
 }
 
 pub(crate) fn chuan_hoa_goi(bac_goi: &str) -> &'static str {
@@ -1504,7 +1577,39 @@ pub(crate) fn han_muc_chi_tiet_tu_so(so_luong: &Map<String, Value>, id: &str) ->
         let luc_doc = hm.get("luc_doc").and_then(Value::as_i64).unwrap_or(0_i64);
         return json!({"nguon": "tieu_de", "cap_nhat_luc": luc_doc, "muc": [], "hoi_duoc": false, "lien_ket": null});
     }
-    json!({"nguon": "khong_biet", "cap_nhat_luc": 0_i64, "muc": [], "hoi_duoc": false, "lien_ket": null})
+    let ds = dot_cua(so_luong, id);
+    if ds.is_empty() {
+        return json!({"nguon": "khong_biet", "cap_nhat_luc": 0_i64, "muc": [], "hoi_duoc": false, "lien_ket": null});
+    }
+    let luc_do = lan_dung_cuoi_tu_so(so_luong, id);
+    let bay_gio = unix_now_secs();
+    let muc: Vec<Value> = ds.into_iter().map(|(module, kn, muc)| {
+        let het = con_het(&muc, bay_gio);
+        let dung = dung_dot(&muc, bay_gio);
+        let tran = muc.get("tran").and_then(Value::as_f64);
+        let nhan = match kn.as_str() {
+            "chat" => "Chat ước lượng",
+            "anh" | "anh_sua" => "Ảnh ước lượng",
+            "video" => "Video ước lượng",
+            _ => "Ước lượng",
+        };
+        json!({
+            "ten": module.clone(), "module": module, "kha_nang": kn, "nhan": nhan,
+            "con_lai": if het { json!(0) } else { tran.map_or(Value::Null, |t| so_hien((t - dung).max(0.0))) },
+            "tong": tran.map_or(Value::Null, so_hien),
+            "da_dung_pct": match tran {
+                _ if het => json!(100),
+                Some(t) if t > 0.0 => so_hien((dung / t * 100.0).min(100.0)),
+                _ => Value::Null,
+            },
+            "reset_luc": if het { muc.get("hoi_luc").cloned().unwrap_or(Value::Null) } else { Value::Null },
+            "luc_do": luc_do,
+            "don_vi": muc.get("don_vi").cloned().unwrap_or(Value::Null),
+            "da_dung": so_hien(dung),
+            "luot": muc.get("luot").cloned().unwrap_or(json!(0))
+        })
+    }).collect();
+    json!({"nguon": "uoc_luong", "cap_nhat_luc": luc_do, "muc": muc, "hoi_duoc": false, "lien_ket": null})
 }
 
 pub(crate) fn gan_muc_da_do(

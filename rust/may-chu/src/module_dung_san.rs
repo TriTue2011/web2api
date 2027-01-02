@@ -103,6 +103,10 @@ fn chuan_hoa_base_gemini(gia_tri: &str, mac_dinh: &str) -> Option<String> {
     if !matches!(u.scheme(), "http" | "https") || u.host_str().is_none() {
         return None;
     }
+    // Cấu hình công khai không được chứa tài khoản hay mật khẩu trong địa chỉ.
+    if !u.username().is_empty() || u.password().is_some() {
+        return None;
+    }
     if s.ends_with("/v1beta/openai") {
         Some(s.to_string())
     } else if s.ends_with("/v1beta") {
@@ -279,5 +283,21 @@ pub fn dang_ky_tat_ca(cau_hinh: &CauHinh, bo_giai_ma: &dyn BoGiaiMaKhoa, so: &So
             Ok(ncc) => so.dang_ky(ncc),
             Err(e) => tracing::warn!(module = id, loi = %e, "bỏ qua module dựng sẵn"),
         }
+    }
+}
+
+#[cfg(test)]
+mod thu {
+    use super::*;
+
+    #[test]
+    fn base_gemini_khong_nhan_tai_khoan_mat_khau() {
+        let mac_dinh = "https://generativelanguage.googleapis.com/v1beta/openai";
+        assert_eq!(chuan_hoa_base_gemini("https://user:pass@proxy.example", mac_dinh), None);
+        assert_eq!(chuan_hoa_base_gemini("https://user@proxy.example", mac_dinh), None);
+        assert_eq!(
+            chuan_hoa_base_gemini("https://proxy.example", mac_dinh).as_deref(),
+            Some("https://proxy.example/v1beta/openai")
+        );
     }
 }

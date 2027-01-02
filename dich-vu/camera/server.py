@@ -85,8 +85,18 @@ def _so_moi_nguyen(ten: str, mac_dinh: int) -> int:
 # xấu không phá bảng đang chạy tốt. Bảng sống trong bộ nhớ — module đăng ký
 # lại sau mỗi lần dịch vụ khởi động (lời gọi cam_id lạ sẽ bị từ chối rõ).
 
-_SO_CAM_KHOA = threading.Lock()
+_SO_CAM_KHOA = threading.RLock()
 _SO_CAM: dict[str, dict] = {}
+_SO_LUOT_PHAT = 0
+_DANG_PHAT: dict[str, tuple[dict, int]] = {}
+
+
+def _dat_so_kenh(bang: dict[str, dict]) -> None:
+    so = {str(cam.get("name") or "camera"): cam for cam in bang.values()}
+    # Giữ đúng bản ghi của lượt đang phát, kể cả khi tên được dùng lại.
+    for ten, (cam, _) in _DANG_PHAT.items():
+        so[ten] = cam
+    _kenh.dat_so(so)
 
 
 def _dang_ky_bang(danh_sach) -> dict:
@@ -113,6 +123,7 @@ def _dang_ky_bang(danh_sach) -> dict:
         ten_da_thay.add(ten)
         bang[id_] = ban
     with _SO_CAM_KHOA:
+        _dat_so_kenh(bang)
         _SO_CAM.clear()
         _SO_CAM.update(bang)
     return {"ok": True, "so_camera": len(bang)}
@@ -127,6 +138,34 @@ def _lay_cam(cam_id) -> dict:
     return ban
 
 
+def _giu_loa(ten: str, cam: dict) -> None:
+    with _SO_CAM_KHOA:
+        _, so_luot = _DANG_PHAT.get(ten, (cam, 0))
+        _DANG_PHAT[ten] = (cam, so_luot + 1)
+        _dat_so_kenh(_SO_CAM)
+
+
+def _nha_loa(ten: str) -> None:
+    with _SO_CAM_KHOA:
+        ban, so_luot = _DANG_PHAT[ten]
+        if so_luot > 1:
+            _DANG_PHAT[ten] = (ban, so_luot - 1)
+        else:
+            del _DANG_PHAT[ten]
+        _dat_so_kenh(_SO_CAM)
+
+
+def _lay_loa(cam: dict) -> str:
+    ten = str(cam.get("name") or "camera")
+    if ten in _DANG_PHAT and _DANG_PHAT[ten][0] != cam:
+        # Đổi camera cùng tên: dùng tên riêng cho kênh để không phát nhầm.
+        # Giãn cách vẫn tính theo tên loa đã đăng ký.
+        ten = f"{ten}#{cam.get('id') or id(cam)}"
+        while ten in _DANG_PHAT and _DANG_PHAT[ten][0] != cam:
+            ten += "#"
+    return ten
+
+
 class _BoDam:
     """Phiên bộ đàm đang giữ — ánh xạ phien_id → {bd, ten, tao, cuoi}.
 
@@ -138,14 +177,21 @@ class _BoDam:
     def __init__(self) -> None:
         self._khoa = threading.Lock()
         self._phien: dict[str, dict] = {}
+        self._het_han_vi_im: dict[str, float] = {}
 
     def _don_phien_het_han(self, bay_gio: float) -> list[_kenh.BoDam]:
         """Gỡ các phiên im quá hạn (gọi khi đang giữ _khoa); trả các BoDam
         phải đóng (đóng ngoài khoá vì dong() có thể chờ mạng)."""
         het = _so_moi("CAM_BO_DAM_HET_HAN_GIAY", BO_DAM_HET_HAN_MAC_DINH)
         phai_dong = []
+        for ma in [m for m, han in self._het_han_vi_im.items() if bay_gio >= han]:
+            del self._het_han_vi_im[ma]
         for ma in [m for m, p in self._phien.items() if bay_gio - p["cuoi"] > het]:
+            self._het_han_vi_im[ma] = bay_gio + het
             phai_dong.append(self._phien.pop(ma)["bd"])
+        toi_da = _so_moi_nguyen("CAM_BO_DAM_TOI_DA_PHIEN", BO_DAM_PHIEN_MAC_DINH)
+        while len(self._het_han_vi_im) > toi_da:
+            del self._het_han_vi_im[next(iter(self._het_han_vi_im))]
         return phai_dong
 
     @staticmethod
@@ -156,27 +202,32 @@ class _BoDam:
             except Exception:  # noqa: BLE001 — dọn dẹp không được làm hỏng lượt gọi
                 pass
 
+    def don_dinh_ky(self, dung: threading.Event) -> None:
+        while not dung.wait(1.0):
+            with self._khoa:
+                phai_dong = self._don_phien_het_han(time.monotonic())
+            self._dong_nhe(phai_dong)
+
     def mo(self, ten: str, cam: dict) -> str:
-        ma = secrets.token_hex(12)
-        # _KHOA_PHAT bảo vệ _SO toàn cục (xem server._KHOA_PHAT): dat_so và mở
-        # kênh phải nguyên tử, không thì một /phat đồng thời ghi đè sổ.
-        with _KHOA_PHAT:
-            _kenh.dat_so({ten: cam})
+        _giu_loa(ten, cam)
+        try:
             bd = _kenh.BoDam(ten)
+        finally:
+            _nha_loa(ten)
+        ma = secrets.token_hex(12)
         bay_gio = time.monotonic()
         with self._khoa:
             phai_dong = self._don_phien_het_han(bay_gio)
             toi_da = _so_moi_nguyen("CAM_BO_DAM_TOI_DA_PHIEN", BO_DAM_PHIEN_MAC_DINH)
-            if len(self._phien) >= toi_da:
-                self._dong_nhe(phai_dong)
-                try:
-                    bd.dong()
-                except Exception:  # noqa: BLE001
-                    pass
-                raise _kenh.LoiLoa(
-                    f"đã đủ {toi_da} phiên bộ đàm đang mở — đóng bớt trước khi mở thêm.")
-            self._phien[ma] = {"bd": bd, "ten": ten, "tao": bay_gio, "cuoi": bay_gio}
+            da_day = len(self._phien) >= toi_da
+            if da_day:
+                phai_dong.append(bd)
+            else:
+                self._phien[ma] = {"bd": bd, "ten": ten, "tao": bay_gio, "cuoi": bay_gio}
         self._dong_nhe(phai_dong)
+        if da_day:
+            raise _kenh.LoiLoa(
+                f"đã đủ {toi_da} phiên bộ đàm đang mở — đóng bớt trước khi mở thêm.")
         return ma
 
     def them(self, ma: str, alaw: bytes) -> None:
@@ -185,6 +236,8 @@ class _BoDam:
         with self._khoa:
             muc = self._phien.get(ma)
             if muc is None:
+                if self._het_han_vi_im.pop(ma, 0.0) > bay_gio:
+                    raise _kenh.LoiLoa("phiên bộ đàm đã hết hạn vì im quá lâu — mở phiên mới.")
                 raise _kenh.LoiLoa("phiên bộ đàm không còn (đã đóng hoặc hết hạn).")
             if bay_gio - muc["cuoi"] > _so_moi("CAM_BO_DAM_HET_HAN_GIAY", BO_DAM_HET_HAN_MAC_DINH):
                 het_han = True
@@ -215,14 +268,16 @@ class _BoDam:
 
 _BO_DAM = _BoDam()
 _PHAT_LAN_CUOI: dict[str, float] = {}
-_KHOA_PHAT = threading.Lock()
+_KHOA_GIAN_CACH = threading.Lock()
 
 
 def _kiem_gian_cach(ten: str) -> None:
     gian = _so_moi("CAM_PHAT_GIAN_CACH_GIAY", GIAN_CACH_PHAT_MAC_DINH)
-    with _KHOA_PHAT:
-        con = _PHAT_LAN_CUOI.get(ten, 0.0) + gian - time.monotonic()
-        _PHAT_LAN_CUOI[ten] = time.monotonic()
+    with _KHOA_GIAN_CACH:
+        bay_gio = time.monotonic()
+        con = _PHAT_LAN_CUOI.get(ten, 0.0) + gian - bay_gio
+        if con <= 0:
+            _PHAT_LAN_CUOI[ten] = bay_gio
     if con > 0:
         raise _kenh.LoiLoa(f"phát quá dày — chờ thêm {con:.1f} giây (giới hạn tần suất).")
 
@@ -340,6 +395,7 @@ class _XuLy(BaseHTTPRequestHandler):
                          "dinh_dang": "image/jpeg"})
 
     def _phat(self):
+        global _SO_LUOT_PHAT
         than = self._doc_than(TRAN_THAN)
         cam = _lay_cam(than.get("cam_id"))
         ten = str(cam.get("name") or "camera")
@@ -358,19 +414,32 @@ class _XuLy(BaseHTTPRequestHandler):
                 raise ValueError("toi_da_giay phải là số") from None
         if len(am) > 2 * 1024 * 1024:
             raise _kenh.LoiLoa("âm thanh quá lớn (tối đa 2 MB).")
-        _kiem_gian_cach(ten)
-        with _KHOA_PHAT:
-            _kenh.dat_so({ten: cam})
+        with _SO_CAM_KHOA:
+            cam = _lay_cam(than.get("cam_id"))
+            ten = _lay_loa(cam)
+            _SO_LUOT_PHAT += 1
+            _giu_loa(ten, cam)
+        try:
+            _kiem_gian_cach(str(cam.get("name") or "camera"))
             ket = _kenh.phat_gioi_han(ten, am, toi_da)
+        finally:
+            with _SO_CAM_KHOA:
+                _SO_LUOT_PHAT -= 1
+            _nha_loa(ten)
         ket["ok"] = True
         self._json(200, ket)
 
     def _bo_dam_mo(self):
         than = self._doc_than(TRAN_THAN_CHUP)
-        cam = _lay_cam(than.get("cam_id"))
-        ten = str(cam.get("name") or "camera")
-        _kiem_gian_cach(ten)
-        ma = _BO_DAM.mo(ten, cam)
+        with _SO_CAM_KHOA:
+            cam = _lay_cam(than.get("cam_id"))
+            ten = _lay_loa(cam)
+            _kiem_gian_cach(str(cam.get("name") or "camera"))
+            _giu_loa(ten, cam)
+        try:
+            ma = _BO_DAM.mo(ten, cam)
+        finally:
+            _nha_loa(ten)
         self._json(200, {"ok": True, "phien": ma})
 
     def _bo_dam_them(self):
@@ -402,7 +471,14 @@ def main() -> None:
     srv = ThreadingHTTPServer((host, cong), _XuLy)
     srv.khoa = khoa  # type: ignore[attr-defined]
     log.info("dich vu camera nghe %s:%d", host, cong)
-    srv.serve_forever()
+    dung = threading.Event()
+    luong = threading.Thread(target=_BO_DAM.don_dinh_ky, args=(dung,), daemon=True)
+    luong.start()
+    try:
+        srv.serve_forever()
+    finally:
+        dung.set()
+        luong.join()
 
 
 if __name__ == "__main__":

@@ -800,7 +800,8 @@ function chuHanMucDuong(hm) {
   if (!hm || typeof hm !== 'object' || !('het' in hm)) return '';
   const gio = (g) => new Date(g * 1000).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' });
   const ra = [];
-  if (hm.goi) ra.push('Gói ' + hm.goi);
+  if (hm.uoc_luong) ra.push('Ước lượng');
+  else if (hm.goi) ra.push('Gói ' + hm.goi);
   ra.push(hm.het ? 'đã hết lượt' : (so(hm.da_dung_pct) != null ? 'đã dùng ' + Math.round(hm.da_dung_pct) + '%' : 'còn dùng được'));
   if (so(hm.hoi_luc) != null) ra.push('làm mới lúc ' + gio(hm.hoi_luc));
   if (so(hm.luot) != null) ra.push('w2a đã hỏi ' + hm.luot + ' câu, ' + Number(hm.token || 0).toLocaleString('vi-VN') + ' token trong chu kỳ này');

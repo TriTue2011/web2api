@@ -34,6 +34,20 @@ use crate::xac_thuc::{
 };
 use crate::{AppState, phien_ban};
 
+#[doc(hidden)]
+pub use crate::tep_dinh_kem::{LENH_DOC_TEP, doc_tep_con};
+
+/// Chat nhận 200; chỉ các đường tạo kết quả đầy đủ đã biết mới giữ nguyên 201, 2xx khác là lỗi cổng.
+fn ma_phan_hoi_tu_xa(ma: u16, duong: &str, luong: bool, la_sse: bool) -> Result<u16, LoiApi> {
+    match ma {
+        200 if !la_sse || luong => Ok(200),
+        201 if !la_sse && duong == "chat/completions" => Ok(200),
+        201 if !la_sse && matches!(duong, "audio/transcriptions" | "images/generations" | "images/edits" | "videos") => Ok(201),
+        200..=299 => Err(LoiApi::new(502, "Module từ xa trả phản hồi không hợp lệ.", Some("api_error"), Some("upstream_error"))),
+        _ => Ok(ma),
+    }
+}
+
 const HEADER_HOP_BY_HOP_VA_CAM: &[&str] = &[
     "connection",
     "keep-alive",
@@ -121,6 +135,7 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             .kha_nang_module(mod_id)
             .map(|(c, _)| c)
             .unwrap_or_else(|| vec!["chat".to_string()]);
+        let mut da_gom: BTreeSet<String> = BTreeSet::new();
 
         for muc in muc_list {
             if !muc.con {
@@ -132,6 +147,57 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             } else {
                 format!("{tien_to}/{}", muc.id)
             };
+            // Nhận nhóm trên mã nguồn như trong sổ: mã nguồn có thể tự mang
+            // tiền tố («thu/m-low»), dùng mã đã ghép «thu/thu/m-low» thì hai
+            // bên lệch một lớp tiền tố và không nhận ra nhóm.
+            if let Some((goc, cac_muc)) =
+                crate::kho::nhom_muc(muc_list, &format!("{tien_to}/"), &muc.id)
+            {
+                let goc_day = if goc.starts_with(&format!("{tien_to}/")) {
+                    goc.to_string()
+                } else {
+                    format!("{tien_to}/{goc}")
+                };
+                if !da_gom.insert(goc_day.clone()) {
+                    continue;
+                }
+                let goc_ngan = goc_day.strip_prefix(&format!("{tien_to}/")).unwrap_or(&goc_day);
+                let tat_goc = tat.iter().any(|t| t == &goc_day || t == goc_ngan);
+                let tat_het = cac_muc.iter().all(|m| {
+                    tat.iter().any(|t| t == &format!("{goc_day}-{m}") || t == &format!("{goc_ngan}-{m}"))
+                });
+                if tat_goc || tat_het {
+                    continue;
+                }
+                let Some((muc_chon, muc_day)) =
+                    crate::kho::muc_dang_chon(muc_list, tien_to, &goc_day, cai_dat)
+                else {
+                    continue;
+                };
+                let kns = muc_day.kha_nang.clone().unwrap_or_else(|| mod_kns.clone());
+                let mut obj = Map::new();
+                obj.insert("id".to_string(), Value::String(goc_day.clone()));
+                obj.insert("object".to_string(), Value::String("model".to_string()));
+                obj.insert("created".to_string(), Value::Number(0_u64.into()));
+                obj.insert("owned_by".to_string(), Value::String(mod_id.clone()));
+                obj.insert(
+                    "kha_nang".to_string(),
+                    Value::Array(kns.into_iter().map(Value::String).collect()),
+                );
+                if let Some(ref nhan) = muc_day.nhan {
+                    obj.insert(
+                        "nhan".to_string(),
+                        Value::String(crate::kho::bo_nhan_muc(nhan, muc_chon)),
+                    );
+                }
+                if mac_dinh_ids.contains(goc_day.as_str())
+                    || cac_muc.iter().any(|m| mac_dinh_ids.contains(format!("{goc_day}-{m}").as_str()))
+                {
+                    obj.insert("mac_dinh".to_string(), Value::Bool(true));
+                }
+                data.push(Value::Object(obj));
+                continue;
+            }
             if tat.iter().any(|t| t == &full_id || t == &muc.id) {
                 continue;
             }
@@ -148,6 +214,9 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             if let Some(ref nhan) = muc.nhan {
                 obj.insert("nhan".to_string(), Value::String(nhan.clone()));
             }
+            if !muc.muc.is_empty() {
+                obj.insert("muc".to_string(), Value::from(muc.muc.clone()));
+            }
             if mac_dinh_ids.contains(full_id.as_str()) {
                 obj.insert("mac_dinh".to_string(), Value::Bool(true));
             }
@@ -162,9 +231,25 @@ pub(crate) fn tao_danh_sach_models(snap: &ThongTinSnapshot, danh_tinh: &DanhTinh
             if !b.bat {
                 continue;
             }
-            if let Some(found) = data
+            // Khớp chính xác trước: model thật «thu/m» không được che model
+            // riêng «thu/m-high» khi bước combo ghi đúng mã sau.
+            let found = data
                 .iter()
                 .find(|m| m.get("id").and_then(|v| v.as_str()) == Some(b.model.as_str()))
+                .or_else(|| {
+                    data.iter().find(|m| {
+                        let Some(id) = m.get("id").and_then(|v| v.as_str()) else {
+                            return false;
+                        };
+                        b.model
+                            .strip_prefix(id)
+                            .and_then(|duoi| duoi.strip_prefix('-'))
+                            .is_some_and(|muc| {
+                                ["low", "medium", "high", "xhigh"].contains(&muc)
+                            })
+                    })
+                });
+            if let Some(found) = found
                 && let Some(arr) = found.get("kha_nang").and_then(|v| v.as_array())
             {
                 let set: BTreeSet<String> = arr
@@ -268,9 +353,17 @@ pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> 
     let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
     let mut data = tao_danh_sach_models(&snap, &danh_tinh);
-    // Model riêng của module vào SAU khi danh sách chung (kể cả combo) đã dựng xong, và chỉ cho quản trị.
+    // Cờ «trong nhà» tính tươi theo địa chỉ thật của máy, chỉ cho quản trị; mục khác không có trường này.
     if danh_tinh.loai == LoaiNguoiGoi::QuanTri {
-        data.extend(crate::v1_model_module::muc_models(&state));
+        for may in snap.tu_xa.values() {
+            if !crate::v1_model_module::may_trong_nha(may).await {
+                continue;
+            }
+            let tien_to = format!("{}/", may.tien_to);
+            for muc in data.iter_mut().filter(|m| m["id"].as_str().is_some_and(|id| id.starts_with(&tien_to))) {
+                muc["trong_nha"] = Value::Bool(true);
+            }
+        }
     }
     (
         StatusCode::OK,
@@ -533,17 +626,18 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
         }
     };
 
-    // Model do module cung cấp riêng (trợ lý nhà): chỉ quản trị khớp mã mới vào đây; còn lại đi đường thường, nơi nó là model lạ.
+    // Trợ lý nhà: quản trị gọi mã `tro-ly/nha`, hoặc phiên web quản trị chọn model trong nhà với tin cuối chỉ có chữ.
     // Đứng TRƯỚC bước đổi tệp thành chữ: chữ trong tệp của người khác mà nhập vào lời chủ nhà thì thành lệnh điều khiển nhà. Còn là
-    // khối tệp thì model này từ chối.
-    if let Some(m) = crate::v1_model_module::tim(state, &danh_tinh, &than) {
-        return crate::v1_model_module::tra_loi(m, &danh_tinh, &than, stream, giu, nhip).await;
+    // khối tệp thì model này từ chối, câu kèm ảnh/tệp chọn model trong nhà thì đi thẳng vào model đó.
+    if let Some((m, model)) = crate::v1_model_module::tim(state, &snap, &danh_tinh, &than).await {
+        return crate::v1_model_module::tra_loi(m, &model, &danh_tinh, &than, stream, giu, nhip).await;
     }
-    let than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
+    let mut than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
         Ok(t) => t,
         Err(e) => return e.into_response(),
     };
 
+    snap.doi_model_trong_than(&mut than);
     let snap_rs = snap.thanh_snapshot_chon_model();
     let model_opt = than.get("model").and_then(|v| v.as_str()).map(str::to_string);
     let mut kq = chon_theo_model(&snap_rs, model_opt.as_deref(), None, &[]);
@@ -587,18 +681,11 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
         }
     };
 
-    if let Some(cd) = snap.model_cai_dat.get(&id)
-        && !cd.tat.is_empty()
-        && let Some(ref model_str) = model_opt
-        && let KetQuaChonModule::Loi {
-            ma,
-            code,
-            thong_diep,
-        } = chon_module_cho_model(&snap_rs, model_str, &cd.tat)
+    if let Some(model) = model_opt.as_deref()
+        && let Err((ma, code, thong_diep)) = snap.kiem_model_bat(&snap_rs, &id, model)
     {
         return LoiApi::new(ma, thong_diep, None, Some(code)).into_response();
     }
-
     if let Err(e) = kiem_tra_pham_vi(&danh_tinh, &["chat"], Some(&id), Some(&snap)) {
         return e.into_response();
     }
@@ -788,8 +875,9 @@ async fn goi_tu_xa(
     if la_ip_cong_khai_hop_le(resolved_ip, false) {
         (than, bang) = crate::rieng_tu::loc_tu_xa(state, duong_cuoi == "chat/completions", than).await?;
     } else {
-        // Không công khai chưa chắc là trong nhà (dải nhà mạng, liên kết cục bộ): lượt đã khoá chỉ được tới mạng nhà.
-        crate::rieng_tu::chi_trong_nha::kiem_dich(crate::module_rust::trong_mang_nha(resolved_ip))?;
+        // Không công khai chưa chắc là trong nhà (dải nhà mạng, liên kết cục bộ), và máy trong mạng nhà cũng có thể chỉ là cầu nối
+        // sang AI ngoài: lượt đã khoá chỉ được tới máy quản trị khai là AI tại nhà.
+        crate::rieng_tu::chi_trong_nha::kiem_dich(tx.la_nut_gpu && crate::module_rust::trong_mang_nha(resolved_ip))?;
     }
 
     // Bỏ tiền tố `<tien_to>/` trong `model`, giữ nguyên mọi trường lạ (như `thought_signature`).
@@ -888,7 +976,8 @@ async fn goi_tu_xa(
             .get(header::CONTENT_TYPE)
             .and_then(|v| v.to_str().ok())
             .is_some_and(|ct| lam_sach_content_type(ct.split(';').next().unwrap_or(ct).trim()) == "text/event-stream");
-        if luong && status == 200 && la_sse {
+        let status = ma_phan_hoi_tu_xa(status, duong_cuoi, luong, la_sse)?;
+        if status == 200 && la_sse {
             let tran = state.cau_hinh.phan_hoi_toi_da_bytes();
             let luong = luong_sse(resp, tran, tx.ten.clone());
             let luong = match sach {
@@ -927,7 +1016,16 @@ async fn goi_tu_xa(
         }
     };
 
-    if status == 200 {
+    if matches!(status, 200 | 201) {
+        if raw_bytes.is_empty() {
+            return Err(LoiApi::new(502, "Module từ xa trả phản hồi không hợp lệ.", Some("api_error"), Some("upstream_error")));
+        }
+        // Khai JSON mà thân không phải JSON thì là phản hồi hỏng, không giữ mã thành công.
+        let la_json = resp_headers.get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok())
+            .is_some_and(|ct| ct.split(';').next().unwrap_or(ct).trim().ends_with("json"));
+        if la_json && serde_json::from_slice::<Value>(&raw_bytes).is_err() {
+            return Err(LoiApi::new(502, "Module từ xa trả phản hồi không hợp lệ.", Some("api_error"), Some("upstream_error")));
+        }
         let raw_bytes = match sach {
             Some(yc) => crate::sach_dau_ra::phan_hoi(raw_bytes, yc),
             None => raw_bytes,

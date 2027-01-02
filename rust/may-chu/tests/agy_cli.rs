@@ -10,6 +10,8 @@ use serde_json::{Value, json};
 use may_chu::agy_cli::{AgyCli, CauHinhAgy, LOI_DAN};
 use may_chu::nha_cung_cap::{NhaCungCapChat, PhanHoiChat};
 
+include!("chung_module/chuong_trinh_gia.rs");
+
 static DEM: AtomicU32 = AtomicU32::new(0);
 
 struct Tam(PathBuf);
@@ -59,7 +61,6 @@ fn luot_chat(home: &str) -> Vec<Value> {
 
 /// Bọc đầu ra JSON của agy giả cũ thành sự kiện, giữ nguyên tham số, mã thoát và nhật ký.
 fn agy_gia_luong(goc: &Path) -> String {
-    use std::os::unix::fs::PermissionsExt as _;
     let tep = goc.join("agy_gia_luong.py");
     let ma = r#"#!/usr/bin/env python3
 import json
@@ -151,8 +152,7 @@ else:
 sys.exit(r.returncode)
 "#;
     let ma = ma.replace("__AGY_GIA__", &serde_json::to_string(&agy_gia()).expect("đường agy giả"));
-    fs::write(&tep, ma).expect("ghi agy giả");
-    fs::set_permissions(&tep, fs::Permissions::from_mode(0o700)).expect("quyền chạy");
+    ghi_chuong_trinh(&tep, ma);
     tep.to_string_lossy().into_owned()
 }
 
@@ -917,16 +917,22 @@ async fn test_noi_tai_khoan_roi_chat_mo_lai_van_con_va_go_thi_sach() {
     let lk = a.lien_ket().expect("liên kết");
     assert!(!a.dang_dung() && !lk.bang_ma() && lk.dung_duoc("a@example.com").is_none(), "chưa có tài khoản thì ẩn");
 
-    // Địa chỉ quay về lạ, hoặc không phải của lượt này: không nhận và không để lại HOME.
-    for sai in ["https://antigravity.google.evil.example/oauth-callback?code=x&state=ST-GIA-1", "https://antigravity.google/oauth-callback?code=x&state=KHAC"] {
-        let url = lk.mo_dang_nhap("a@example.com").await.expect("mở").expect("địa chỉ");
-        assert!(url.starts_with("https://accounts.google.com/"));
-        assert!(lk.nhan_dang_nhap("a@example.com", sai).await.is_err());
-        assert!(k.home().is_empty() && lk.dung_duoc("a@example.com").is_none(), "{sai}");
-    }
-    assert!(lk.nhan_dang_nhap("a@example.com", CB).await.is_err(), "không có lượt nào đang chờ");
+    // Địa chỉ quay về lạ: không nhận và không để lại HOME.
+    let sai = "https://antigravity.google.evil.example/oauth-callback?code=x&state=ST-GIA-1";
+    let url = lk.mo_dang_nhap("a@example.com").await.expect("mở").expect("địa chỉ");
+    assert!(url.starts_with("https://accounts.google.com/"));
+    assert!(lk.nhan_dang_nhap("a@example.com", sai).await.is_err());
+    assert!(k.home().is_empty() && lk.dung_duoc("a@example.com").is_none(), "{sai}");
 
-    noi(&a, "A@example.com").await;
+    // Callback của lượt cũ (state khác): bị từ chối nhưng lượt đang chờ vẫn còn,
+    // nên callback đúng của lượt này sau đó vẫn nối được.
+    let url = lk.mo_dang_nhap("a@example.com").await.expect("mở").expect("địa chỉ");
+    assert!(url.starts_with("https://accounts.google.com/"));
+    assert!(lk.nhan_dang_nhap("a@example.com", "https://antigravity.google/oauth-callback?code=x&state=KHAC").await.is_err());
+    assert_eq!(k.home().len(), 1, "callback state khác không được giết lượt đang chờ");
+    assert!(lk.dung_duoc("a@example.com").is_none());
+    lk.nhan_dang_nhap("a@example.com", CB).await.expect("callback đúng vẫn nối được");
+    assert!(lk.nhan_dang_nhap("a@example.com", CB).await.is_err(), "không có lượt nào đang chờ nữa");
     assert!(a.dang_dung() && lk.dung_duoc("a@example.com") == Some(true) && a.vai_tro("a@example.com") == Some("dang_dung"));
     assert!(lk.mo_dang_nhap("a@example.com").await.expect("mở").is_none(), "đang dùng được thì không nối lại");
     let home = k.home();
@@ -945,6 +951,29 @@ async fn test_noi_tai_khoan_roi_chat_mo_lai_van_con_va_go_thi_sach() {
     assert_eq!(b.lien_ket().expect("liên kết").dung_duoc("a@example.com"), Some(true), "khởi động lại vẫn còn");
     b.lien_ket().expect("liên kết").go("a@example.com");
     assert!(k.home().is_empty() && !b.dang_dung());
+}
+
+#[tokio::test]
+async fn test_go_hong_ghi_kho_thi_bao_loi_va_go_lai_moi_sach() {
+    let k = Kho::moi("go-lai");
+    let (_st, a) = k.mo();
+    let lk = a.lien_ket().expect("liên kết");
+    let email = "tk-gia-go-lai";
+    lk.mo_dang_nhap(email).await.expect("mở").expect("địa chỉ");
+    lk.nhan_dang_nhap(email, CB).await.expect("nối");
+    let tep = k.0.0.join("bi_mat/mo-dun/antigravity/tai_khoan.json");
+    let cu = tep.with_extension("cu");
+    fs::rename(&tep, &cu).expect("cất kho");
+    fs::create_dir(&tep).expect("chặn ghi kho");
+    let loi = lk.go(email).expect_err("ghi kho hỏng phải báo");
+    assert!(!loi.contains(email) && !a.dang_dung(), "{loi}");
+    fs::remove_dir(&tep).expect("bỏ chặn");
+    fs::rename(&cu, &tep).expect("trả kho cũ");
+    assert!(fs::read_to_string(&tep).expect("kho").contains(email));
+    lk.go(email).expect("gỡ lại");
+    assert!(!fs::read_to_string(&tep).expect("kho").contains(email), "gỡ lại phải ghi kho");
+    let (_st2, b) = k.mo();
+    assert_eq!(b.lien_ket().expect("liên kết").dung_duoc(email), None);
 }
 
 #[tokio::test]

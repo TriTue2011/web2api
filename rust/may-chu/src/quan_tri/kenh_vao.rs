@@ -15,13 +15,14 @@ use axum::Router;
 use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use axum::routing::{delete, get};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::AppState;
 use crate::crypto::sha256_hex;
 use crate::kho::{duong_an_toan_trong_goc, nap_snapshot_va_model};
 use crate::loi::LoiApi;
 use crate::module_rust::{CauTraLoi, TinRieng};
+use crate::quyen::{self, Quyen};
 use crate::quan_tri::gui_ra;
 use crate::quan_tri::so_thiet_bi;
 use crate::quan_tri::thong_bao;
@@ -276,23 +277,54 @@ fn doc_so(state: &AppState) -> Result<Value, LoiApi> {
     doc_so_raw(state)
 }
 
+/// Hạn ghi sai kiểu thì coi như đã hết: sổ hỏng không được thành quyền vô hạn.
+fn da_het_han(x: &Value) -> bool {
+    x.get("het_han").is_some_and(|h| h.as_i64().is_none_or(|h| h <= unix_now_secs()))
+}
+
+fn go_quyen(obj: &mut Map<String, Value>) {
+    for k in ["quyen", "goi", "het_han"] {
+        obj.remove(k);
+    }
+}
+
+fn tim_nguoi<'a>(so: &'a Value, module: &str, nguoi_id: &str) -> Option<&'a Value> {
+    so.get("nguoi")?.as_array()?.iter().find(|x| {
+        x.get("module").and_then(Value::as_str) == Some(module)
+            && x.get("nguoi_id").and_then(Value::as_str) == Some(nguoi_id)
+    })
+}
+
 pub(crate) fn tra_vai(state: &AppState, module: &str, nguoi_id: &str) -> Result<String, LoiApi> {
     let so = doc_so(state)?;
-    let Some(ds) = so.get("nguoi").and_then(Value::as_array) else {
+    if so.get("nguoi").and_then(Value::as_array).is_none() {
         return Err(loi_kho_hong());
-    };
-    for x in ds {
-        if x.get("module").and_then(Value::as_str) == Some(module)
-            && x.get("nguoi_id").and_then(Value::as_str) == Some(nguoi_id)
-        {
-            return Ok(x
-                .get("vai")
-                .and_then(Value::as_str)
-                .unwrap_or("la")
-                .to_string());
-        }
     }
-    Ok("la".to_string())
+    match tim_nguoi(&so, module, nguoi_id) {
+        // Quá hạn thì là người lạ ngay lúc đọc, không đợi việc nền dọn.
+        Some(x) if !da_het_han(x) => Ok(x.get("vai").and_then(Value::as_str).unwrap_or("la").to_string()),
+        _ => Ok("la".to_string()),
+    }
+}
+
+/// Quyền theo tab của một người: `None` khi bản ghi không có `quyen` (chạy như cũ),
+/// hết hạn, bị chặn, là người lạ hoặc không có bản ghi thì `Some` rỗng.
+#[allow(dead_code)] // gói nối quyền vào trợ lý sẽ gọi
+pub(crate) fn tra_quyen(state: &AppState, module: &str, nguoi_id: &str) -> Result<Option<Quyen>, LoiApi> {
+    let so = doc_so(state)?;
+    if so.get("nguoi").and_then(Value::as_array).is_none() {
+        return Err(loi_kho_hong());
+    }
+    let Some(x) = tim_nguoi(&so, module, nguoi_id) else {
+        return Ok(Some(Quyen::new()));
+    };
+    if da_het_han(x) || cap_bac_vai(x.get("vai").and_then(Value::as_str).unwrap_or("la")) == 0 {
+        return Ok(Some(Quyen::new()));
+    }
+    match x.get("quyen") {
+        None => Ok(None),
+        Some(v) => quyen::doc(v).map(Some).map_err(|_| loi_kho_hong()),
+    }
 }
 
 fn ghi_nhat_ky(
@@ -501,36 +533,97 @@ async fn ghi_nhan_va_bao_nguoi_la(
 
     if can_bao && bat_bao_nguoi_la() {
         let ten_hien = ten_tu_khai.unwrap_or("không tên");
-        let cau = format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}.");
+        let cau = format!("Người lạ ({ten_hien}) id {nguoi_gui} vừa nhắn tin qua {module}. Muốn cho dùng, mở Kênh › Quyền trên web.");
         thong_bao::bao_loi(state, thong_bao::NGUOI_LA, &cau).await;
     }
 }
 
-fn thuc_thi_lenh_tich_hop(state: &AppState, ten_lenh: &str, doi_so: &str) -> String {
+fn thuc_thi_lenh_tich_hop(state: &AppState, ten_lenh: &str, doi_so: &str) -> Result<String, String> {
     match ten_lenh {
-        "may-la" => so_thiet_bi::danh_sach_may_la_cho_lenh(state),
+        "may-la" => Ok(so_thiet_bi::danh_sach_may_la_cho_lenh(state)),
         "quen" => {
             let Some((mac_chuan, _)) = so_thiet_bi::chuan_hoa_mac(doi_so) else {
-                return "MAC không hợp lệ.".to_string();
+                return Err("MAC không hợp lệ.".to_string());
             };
             match so_thiet_bi::cap_nhat_trang_thai_thiet_bi(state, &mac_chuan, Some("quen"), None) {
-                Ok(Some(_)) => format!("Đã chuyển {mac_chuan} sang quen."),
-                Ok(None) => "Không thấy máy này.".to_string(),
-                Err(_) => "Kho dữ liệu sổ thiết bị bị hỏng.".to_string(),
+                Ok(Some(_)) => Ok(format!("Đã chuyển {mac_chuan} sang quen.")),
+                Ok(None) => Err("Không thấy máy này.".to_string()),
+                Err(_) => Err("Kho dữ liệu sổ thiết bị bị hỏng.".to_string()),
             }
         }
         "bo-qua" => {
             let Some((mac_chuan, _)) = so_thiet_bi::chuan_hoa_mac(doi_so) else {
-                return "MAC không hợp lệ.".to_string();
+                return Err("MAC không hợp lệ.".to_string());
             };
             match so_thiet_bi::cap_nhat_trang_thai_thiet_bi(state, &mac_chuan, Some("bo_qua"), None) {
-                Ok(Some(_)) => format!("Đã chuyển {mac_chuan} sang bo_qua."),
-                Ok(None) => "Không thấy máy này.".to_string(),
-                Err(_) => "Kho dữ liệu sổ thiết bị bị hỏng.".to_string(),
+                Ok(Some(_)) => Ok(format!("Đã chuyển {mac_chuan} sang bo_qua.")),
+                Ok(None) => Err("Không thấy máy này.".to_string()),
+                Err(_) => Err("Kho dữ liệu sổ thiết bị bị hỏng.".to_string()),
             }
         }
-        _ => "Lệnh lỗi.".to_string(),
+        _ => Err("Lệnh lỗi.".to_string()),
     }
+}
+
+async fn gui_ket_qua_lenh(
+    state: &AppState,
+    module: &str,
+    noi_gui: &str,
+    nguoi_gui: &str,
+    ket_qua: Result<String, String>,
+) -> &'static str {
+    let lenh_ok = ket_qua.is_ok();
+    let (Ok(chu) | Err(chu)) = ket_qua;
+    let tra_loi: String = chu.chars().take(TRAN_TRA_LOI).collect();
+    let noi_dung = json!({"van_ban": tra_loi, "nguoi_nhan": nguoi_gui});
+    let gui = gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI).await;
+    if let Err(e) = &gui {
+        tracing::warn!(
+            module = %module,
+            ma_loi = e.api.code.as_deref().unwrap_or("loi"),
+            "Kênh vào không thể gửi trả lời"
+        );
+    }
+    match (lenh_ok, gui.is_ok()) {
+        (true, true) => "ok",
+        (true, false) => "gui_khong_tron",
+        (false, true) => "lenh_loi",
+        (false, false) => "lenh_loi_va_gui_khong_tron",
+    }
+}
+
+#[cfg(test)]
+fn tao_state_thu_kenh_vao() -> (AppState, PathBuf) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static DEM: AtomicU64 = AtomicU64::new(0);
+    let so = DEM.fetch_add(1, Ordering::Relaxed);
+    let thu_muc = std::env::temp_dir().join(format!("w2a-kenh-vao-{}-{so}", std::process::id()));
+    let _ = fs::remove_dir_all(&thu_muc);
+    fs::create_dir_all(&thu_muc).unwrap();
+    let cau_hinh = crate::cau_hinh::CauHinh::tu_tra_cuu(|ten| {
+        (ten == "WEB2API_DATA").then(|| thu_muc.to_string_lossy().into_owned())
+    });
+    (AppState::moi(cau_hinh).unwrap(), thu_muc)
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn lenh_sai_mac_va_gui_loi_khong_ghi_thanh_cong() {
+    let (state, thu_muc) = tao_state_thu_kenh_vao();
+    let ket_qua = thuc_thi_lenh_tich_hop(&state, "quen", "abc");
+    assert_eq!(ket_qua, Err("MAC không hợp lệ.".to_string()));
+    assert_eq!(
+        gui_ket_qua_lenh(&state, "kenh-gia", "dich_gia", "nguoi_gia", ket_qua).await,
+        "lenh_loi_va_gui_khong_tron"
+    );
+    let ket_qua = thuc_thi_lenh_tich_hop(&state, "may-la", "");
+    assert_eq!(
+        gui_ket_qua_lenh(&state, "kenh-gia", "dich_gia", "nguoi_gia", ket_qua).await,
+        "gui_khong_tron"
+    );
+    drop(state);
+    fs::remove_dir_all(thu_muc).unwrap();
 }
 
 /// Tin gõ đúng dạng của lệnh hay chỉ là câu nói bắt đầu bằng chữ giống tên lệnh («quên mật khẩu wifi rồi»).
@@ -540,23 +633,53 @@ fn dung_dang_lenh(ten_lenh: &str, doi_so: &str) -> bool {
 
 /// Chỉ dùng đích của tin đến, không nhận đích từ trợ lý.
 pub(crate) async fn gui_cau_tra_loi(state: &AppState, module: &str, noi_gui: &str, nguoi_gui: &str, ra: CauTraLoi) -> bool {
-    let mut chu: String = ra.chu.chars().take(TRAN_TRO_LY).collect();
+    // Kênh chỉ gửi chữ có thể bỏ qua `_tep` mà vẫn báo thành công.
+    let nhan_tep = !ra.tep.is_empty()
+        && (module == "zalo-ca-nhan" || state.module_rust.tim(module).is_some_and(|m| m.nhan_tep()));
+    gui_tung_phan(&ra.chu, ra.tep.into_iter().map(|tep| json!([tep])), nhan_tep, nguoi_gui, |noi_dung| async move {
+        gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN)
+            .await
+            .map(|_| ())
+            .map_err(|e| loi_no_store(e.api).status().as_u16())
+    }).await
+}
+
+async fn gui_tung_phan<F, T>(
+    van_ban: &str,
+    ds_tep: impl Iterator<Item = Value>,
+    nhan_tep: bool,
+    nguoi_gui: &str,
+    mut gui: F,
+) -> bool
+where
+    F: FnMut(Value) -> T,
+    T: std::future::Future<Output = Result<(), u16>>,
+{
+    let mut ky_tu = van_ban.chars();
+    let mut chu: String = ky_tu.by_ref().take(TRAN_TRO_LY).collect();
+    let cat_ngan = ky_tu.next().is_some();
+    if cat_ngan {
+        chu.push_str("\n[Nội dung đã bị cắt ngắn.]");
+    }
     let mut thieu = false;
-    if !ra.tep.is_empty() {
-        // Kênh chỉ gửi chữ có thể bỏ qua `_tep` mà vẫn báo thành công.
-        let nhan_tep = module == "zalo-ca-nhan" || state.module_rust.tim(module).is_some_and(|m| m.nhan_tep());
-        if nhan_tep {
-            for tep in ra.tep {
-                let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui, "_tep": [tep]});
-                if gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN).await.is_err() {
-                    thieu = true;
-                    continue;
-                }
-                chu.clear();
-            }
-        } else {
+    let mut chua_ro = false;
+    let mut da_gui = false;
+    for tep in ds_tep {
+        if !nhan_tep {
             thieu = true;
+            break;
         }
+        let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui, "_tep": tep});
+        match gui(noi_dung).await {
+            Ok(()) => da_gui = true,
+            // Quá hạn: có thể kênh đã chuyển tin, không gửi lại chữ hay báo mất tệp.
+            Err(504) => chua_ro = true,
+            Err(_) => {
+                thieu = true;
+                continue;
+            }
+        }
+        chu.clear();
     }
     if thieu {
         if !chu.trim().is_empty() {
@@ -566,11 +689,58 @@ pub(crate) async fn gui_cau_tra_loi(state: &AppState, module: &str, noi_gui: &st
     }
     if !chu.trim().is_empty() {
         let noi_dung = json!({"van_ban": chu, "nguoi_nhan": nguoi_gui});
-        if gui_ra::gui_cho_luot(state, module, Some(noi_gui), noi_dung, "kenh_vao", CHO_TRA_LOI_NEN).await.is_err() {
+        if gui(noi_dung).await.is_err() {
             return false;
         }
+        da_gui = true;
     }
-    !thieu
+    da_gui && !thieu && !chua_ro && !cat_ngan
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn gui_tep_qua_han_khong_lap_chu_hay_bao_mat_tep() {
+    let mut da_gui = Vec::new();
+    let tep = std::iter::once(json!([{"ten": "tep-gia.txt"}]));
+    let ok = gui_tung_phan("Lời giải thích", tep, true, "nguoi_gia", |noi_dung| {
+        da_gui.push(noi_dung);
+        std::future::ready(if da_gui.len() == 1 { Err(504) } else { Ok(()) })
+    }).await;
+    assert!(!ok);
+    assert_eq!(da_gui.len(), 1);
+    assert_eq!(da_gui[0]["van_ban"], "Lời giải thích");
+    assert!(da_gui[0]["_tep"].is_array());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn tra_loi_dai_bao_cat_ngan_va_khong_ghi_thanh_cong() {
+    let mut da_gui = Vec::new();
+    let chu = "ấ".repeat(TRAN_TRO_LY + 1);
+    let ok = gui_tung_phan(&chu, std::iter::empty(), false, "nguoi_gia", |noi_dung| {
+        da_gui.push(noi_dung);
+        std::future::ready(Ok(()))
+    }).await;
+    assert!(!ok);
+    assert_eq!(da_gui.len(), 1);
+    assert_eq!(
+        da_gui[0]["van_ban"],
+        format!("{}\n[Nội dung đã bị cắt ngắn.]", "ấ".repeat(TRAN_TRO_LY))
+    );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn tra_loi_rong_khong_gui_va_khong_ghi_thanh_cong() {
+    for chu in ["", " \n\t "] {
+        let mut so_lan = 0;
+        let ok = gui_tung_phan(chu, std::iter::empty(), false, "nguoi_gia", |_| {
+            so_lan += 1;
+            std::future::ready(Ok(()))
+        }).await;
+        assert!(!ok);
+        assert_eq!(so_lan, 0);
+    }
 }
 
 /// Đưa tin cho module trả lời được bằng lời, làm ở nền để không giữ webhook hay vòng hỏi tin. `false` là chưa cài module nào như vậy.
@@ -627,6 +797,15 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
         b.dem.nhan = b.dem.nhan.saturating_add(1);
     }
 
+    // Đọc sổ trước khi giữ mã tin để kênh có thể chuyển lại nếu kho lỗi.
+    let vai = match tra_vai(state, module, nguoi_gui) {
+        Ok(v) => v,
+        Err(_) => {
+            tracing::error!("Kho dữ liệu kenh_vao.json bị hỏng -> dừng xử lý tin");
+            return;
+        }
+    };
+
     if kiem_chong_trung(state, module, id_tin) {
         let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
         b.dem.trung = b.dem.trung.saturating_add(1);
@@ -636,14 +815,17 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
     let van_ban_sach = lam_sach_van_ban(van_ban_tho);
     let van_ban = van_ban_sach.trim();
 
-    // Phân quyền trước hạn dòng để người lạ không rút cạn ngân sách chủ máy.
-    let vai = match tra_vai(state, module, nguoi_gui) {
-        Ok(v) => v,
-        Err(_) => {
-            tracing::error!("Kho dữ liệu kenh_vao.json bị hỏng -> dừng xử lý tin");
-            return;
+    // Vai chặn: bot im hẳn, không báo người lạ, không vào danh sách người lạ.
+    if vai == "chan" {
+        {
+            let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
+            b.dem.tu_choi = b.dem.tu_choi.saturating_add(1);
         }
-    };
+        ghi_nhat_ky(state, module, nguoi_gui, "(khong)", "chan", "tu_choi_chan");
+        return;
+    }
+
+    // Phân quyền trước hạn dòng để người lạ không rút cạn ngân sách chủ máy.
     let cap_bac = cap_bac_vai(&vai);
 
     if cap_bac == 0 {
@@ -727,13 +909,166 @@ pub(crate) async fn nhan_tin(state: &AppState, module: &str, tin: Value) {
     }
 
     let kq_tho = thuc_thi_lenh_tich_hop(state, &ten_lenh, doi_so);
-    let tra_loi: String = kq_tho.chars().take(TRAN_TRA_LOI).collect();
     {
         let mut b = giu(&state.quan_tri.kenh_vao.bo_nho);
         b.dem.lenh_chay = b.dem.lenh_chay.saturating_add(1);
     }
-    gui_tra_loi(state, module, noi_gui, Some(nguoi_gui), &tra_loi, CHO_TRA_LOI).await;
-    ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, "ok");
+    let ket_qua = gui_ket_qua_lenh(state, module, noi_gui, nguoi_gui, kq_tho).await;
+    ghi_nhat_ky(state, module, nguoi_gui, &ten_lenh, &vai, ket_qua);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn kho_loi_cho_nhan_lai_cung_ma_tin_dung_mot_lan() {
+    let (state, thu_muc) = tao_state_thu_kenh_vao();
+    let tep = thu_muc.join(TEN_TEP_SO);
+    let tin = json!({
+        "id_tin": "tin_thu_1",
+        "nguoi_gui": "nguoi_gia",
+        "noi_gui": "dich_gia",
+        "van_ban": "/quen abc",
+        "la_nhom": false,
+    });
+    fs::write(&tep, "{json-hong").unwrap();
+    nhan_tin(&state, "kenh-gia", tin.clone()).await;
+    fs::write(&tep, json!({"nguoi": []}).to_string()).unwrap();
+    nhan_tin(&state, "kenh-gia", tin.clone()).await;
+    nhan_tin(&state, "kenh-gia", tin).await;
+    {
+        let b = giu(&state.quan_tri.kenh_vao.bo_nho);
+        assert_eq!(b.dem.nhan, 3);
+        assert_eq!(b.dem.tu_choi, 1);
+        assert_eq!(b.dem.trung, 1);
+    }
+    drop(state);
+    fs::remove_dir_all(thu_muc).unwrap();
+}
+
+#[cfg(test)]
+mod thu_quyen {
+    use super::*;
+    use crate::quan_tri::gui_ra::{BoxFuture, KenhDich, KenhRaProvider};
+    use std::sync::Arc;
+
+    struct KenhThu {
+        tin: Mutex<Vec<Value>>,
+    }
+
+    impl KenhRaProvider for KenhThu {
+        fn id(&self) -> &str {
+            "kenh-gia"
+        }
+        fn kenh_ra(&self) -> Result<Vec<KenhDich>, String> {
+            Ok(vec![KenhDich { kenh_id: "noi-thu".into(), ten: None }])
+        }
+        fn gui_tin(&self, _dich: KenhDich, noi_dung: Value) -> BoxFuture<'_, Result<Value, String>> {
+            giu(&self.tin).push(noi_dung);
+            Box::pin(async { Ok(json!({ "ok": true })) })
+        }
+    }
+
+    fn dung(so: Value) -> (AppState, PathBuf, Arc<KenhThu>) {
+        let (state, thu_muc) = tao_state_thu_kenh_vao();
+        fs::write(thu_muc.join(TEN_TEP_SO), so.to_string()).unwrap();
+        fs::write(
+            thu_muc.join("thong_bao.json"),
+            json!({ "su_kien": {
+                "het_han_quyen": { "bat": true, "dich": [{ "module": "kenh-gia", "kenh_id": "noi-thu" }] },
+                "nguoi_la": { "bat": true, "dich": [{ "module": "kenh-gia", "kenh_id": "noi-thu" }] },
+            } })
+            .to_string(),
+        )
+        .unwrap();
+        let kenh = Arc::new(KenhThu { tin: Mutex::default() });
+        state.quan_tri.gui_ra.dang_ky(kenh.clone());
+        (state, thu_muc, kenh)
+    }
+
+    fn tin(id: &str, nguoi: &str) -> Value {
+        json!({ "id_tin": id, "nguoi_gui": nguoi, "noi_gui": "noi-thu", "van_ban": "chào", "la_nhom": false })
+    }
+
+    #[tokio::test]
+    async fn het_han_la_nguoi_la_ngay_va_don_chi_bao_mot_lan() {
+        let qua = unix_now_secs() - 10;
+        let (state, thu_muc, kenh) = dung(json!({ "nguoi": [{
+            "module": "kenh-gia", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "ten": "Người Một",
+            "goi": "khach", "quyen": { "tro_ly.anh": "lam" }, "het_han": qua,
+        }] }));
+        // Việc nền chưa chạy mà tin kế tiếp đã bị coi là người lạ.
+        assert_eq!(tra_vai(&state, "kenh-gia", "nguoi_1").unwrap(), "la");
+        assert_eq!(tra_quyen(&state, "kenh-gia", "nguoi_1").unwrap(), Some(Quyen::new()));
+        assert_eq!(tra_quyen(&state, "kenh-gia", "khong_co").unwrap(), Some(Quyen::new()));
+
+        don_het_han(&state).await;
+        don_het_han(&state).await;
+        let tin_gui = giu(&kenh.tin);
+        assert_eq!(tin_gui.len(), 1, "{tin_gui:?}");
+        assert_eq!(tin_gui[0]["van_ban"], "Đã hết hạn quyền của Người Một trên kenh-gia.");
+        drop(tin_gui);
+        let so: Value = serde_json::from_slice(&fs::read(thu_muc.join(TEN_TEP_SO)).unwrap()).unwrap();
+        assert_eq!(so["nguoi"][0]["vai"], "la");
+        assert!(so["nguoi"][0].get("quyen").is_none());
+        assert!(so["nguoi"][0].get("goi").is_none());
+        assert!(so["nguoi"][0].get("het_han").is_none());
+        drop(state);
+        fs::remove_dir_all(thu_muc).unwrap();
+    }
+
+    #[test]
+    fn han_hong_la_het_va_nguoi_bi_chan_khong_con_quyen() {
+        let nguoi = |id: &str, vai: &str, han: Value| {
+            json!({ "module": "kenh-gia", "nguoi_id": id, "vai": vai, "ten": "", "quyen": { "tro_ly.anh": "lam" }, "het_han": han })
+        };
+        let sau = json!(unix_now_secs() + 3600);
+        let (state, thu_muc, _kenh) = dung(json!({ "nguoi": [
+            nguoi("hong", "nguoi_dung", json!("mai")), nguoi("chan", "chan", sau.clone()), nguoi("con", "nguoi_dung", sau),
+        ] }));
+        let co = |id: &str| tra_quyen(&state, "kenh-gia", id).unwrap().is_some_and(|q| !q.is_empty());
+        assert_eq!(tra_vai(&state, "kenh-gia", "hong").unwrap(), "la");
+        assert!(!co("hong") && !co("chan") && co("con"));
+        drop(state);
+        fs::remove_dir_all(thu_muc).unwrap();
+    }
+
+    #[tokio::test]
+    async fn gia_han_xen_giua_thi_khong_bi_go() {
+        let (state, thu_muc, kenh) = dung(json!({ "nguoi": [{
+            "module": "kenh-gia", "nguoi_id": "nguoi_1", "vai": "nguoi_dung", "ten": "Người Một",
+            "goi": "khach", "quyen": { "tro_ly.anh": "lam" }, "het_han": unix_now_secs() + 3600,
+        }] }));
+        don_het_han(&state).await;
+        assert!(giu(&kenh.tin).is_empty());
+        assert_eq!(tra_vai(&state, "kenh-gia", "nguoi_1").unwrap(), "nguoi_dung");
+        assert!(tra_quyen(&state, "kenh-gia", "nguoi_1").unwrap().is_some_and(|q| q.len() == 1));
+        drop(state);
+        fs::remove_dir_all(thu_muc).unwrap();
+    }
+
+    #[tokio::test]
+    async fn vai_chan_im_han_va_nguoi_la_duoc_bao_kem_cau_mo_quyen() {
+        let (state, thu_muc, kenh) = dung(json!({ "nguoi": [{
+            "module": "kenh-gia", "nguoi_id": "nguoi_chan", "vai": "chan", "ten": "Người Chặn",
+        }] }));
+        nhan_tin(&state, "kenh-gia", tin("t1", "nguoi_chan")).await;
+        {
+            let b = giu(&state.quan_tri.kenh_vao.bo_nho);
+            assert_eq!(b.dem.tu_choi, 1);
+            assert!(b.nguoi_la.is_empty());
+        }
+        assert!(giu(&kenh.tin).is_empty());
+
+        nhan_tin(&state, "kenh-gia", tin("t2", "nguoi_la_1")).await;
+        let tin_gui = giu(&kenh.tin);
+        assert_eq!(tin_gui.len(), 1, "{tin_gui:?}");
+        assert!(
+            tin_gui[0]["van_ban"].as_str().unwrap().contains("Muốn cho dùng, mở Kênh › Quyền trên web."),
+            "{tin_gui:?}"
+        );
+        drop(tin_gui);
+        drop(state);
+        fs::remove_dir_all(thu_muc).unwrap();
+    }
 }
 
 async fn api_lay_danh_sach_nguoi(State(state): State<AppState>, req: Request) -> Response {
@@ -781,23 +1116,57 @@ async fn xu_ly_cap_nhat_nguoi(state: &AppState, req: Request) -> Result<Response
                 Some("invalid_request"),
             )
         })?;
-    let vai = body
-        .get("vai")
-        .and_then(Value::as_str)
-        .filter(|s| mau_vai(s))
-        .ok_or_else(|| {
-            LoiApi::new(
-                400_u16,
-                "Trường «vai» không hợp lệ (khuôn [a-z0-9_]{1,32}).",
-                Some("invalid_request_error"),
-                Some("invalid_request"),
-            )
-        })?;
-    let ten_sach = body
+    let loi400 = |cau: &str| {
+        LoiApi::new(
+            400_u16,
+            cau.to_string(),
+            Some("invalid_request_error"),
+            Some("invalid_request"),
+        )
+    };
+    // Chỉ thay trường có trong yêu cầu; trường không gửi giữ nguyên của bản ghi cũ.
+    let vai_gui: Option<String> = match body.get("vai") {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .filter(|s| mau_vai(s) && (cap_bac_vai(s) > 0 || *s == "chan"))
+                .ok_or_else(|| loi400("Trường «vai» không hợp lệ (khuôn [a-z0-9_]{1,32})."))?
+                .to_string(),
+        ),
+    };
+    let ten_gui: Option<String> = body
         .get("ten")
-        .and_then(Value::as_str)
-        .and_then(lam_sach_ten)
-        .unwrap_or_default();
+        .map(|v| v.as_str().and_then(lam_sach_ten).unwrap_or_default());
+    let goi_gui: Option<Option<String>> = match body.get("goi") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => Some(Some(
+            v.as_str()
+                .filter(|s| matches!(*s, "khach" | "nguoi_nha" | "tu_chon"))
+                .ok_or_else(|| loi400("Trường «goi» phải là «khach», «nguoi_nha» hoặc «tu_chon»."))?
+                .to_string(),
+        )),
+    };
+    let quyen_gui: Option<Option<Quyen>> = match body.get("quyen") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => Some(Some(quyen::doc(v).map_err(|e| loi400(&e))?)),
+    };
+    if let (Some(Some(g)), Some(Some(q))) = (&goi_gui, &quyen_gui)
+        && let Some(theo_goi) = quyen::goi(g)
+        && *q != theo_goi
+    {
+        return Err(loi400("«quyen» gửi kèm khác quyền của «goi»."));
+    }
+    let het_gui: Option<Option<i64>> = match body.get("het_han_giay") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(v) => Some(Some(
+            v.as_i64()
+                .filter(|g| (60..=31_536_000).contains(g))
+                .ok_or_else(|| loi400("Trường «het_han_giay» phải từ 60 tới 31536000 giây, hoặc null để bỏ hạn."))?,
+        )),
+    };
 
     let snap = nap_snapshot_va_model(&state.cau_hinh.data_dir);
     let co_provider = state.quan_tri.gui_ra.lay_provider(mid).is_some();
@@ -825,28 +1194,116 @@ async fn xu_ly_cap_nhat_nguoi(state: &AppState, req: Request) -> Result<Response
         ));
     }
 
-    let muc = json!({
-        "module": mid,
-        "nguoi_id": nid,
-        "vai": vai,
-        "ten": ten_sach,
-    });
-    {
+    let muc = {
         let _g = giu(&state.quan_tri.kenh_vao.khoa_ghi);
         let mut so = doc_so_raw(state)?;
         let Some(ds) = so.get_mut("nguoi").and_then(Value::as_array_mut) else {
             return Err(loi_kho_hong());
         };
-        if let Some(cu) = ds.iter_mut().find(|x| {
+        let vi_tri = ds.iter().position(|x| {
             x.get("module").and_then(Value::as_str) == Some(mid)
                 && x.get("nguoi_id").and_then(Value::as_str) == Some(nid)
-        }) {
-            *cu = muc.clone();
-        } else {
-            ds.push(muc.clone());
+        });
+        // Bắt đầu từ bản ghi cũ để giữ nguyên trường không gửi, kể cả trường lạ.
+        let mut muc = match vi_tri.and_then(|i| ds.get(i)).filter(|x| x.is_object()) {
+            Some(cu) => cu.clone(),
+            None => json!({ "module": mid, "nguoi_id": nid }),
+        };
+        let da_het = da_het_han(&muc);
+        if let Some(obj) = muc.as_object_mut() {
+            // Hết hạn mà việc nền chưa dọn: coi như đã dọn, để lần cấp mới không dính hạn cũ.
+            if da_het {
+                go_quyen(obj);
+                obj.insert("vai".to_string(), json!("la"));
+            }
+            obj.insert("module".to_string(), json!(mid));
+            obj.insert("nguoi_id".to_string(), json!(nid));
+            if let Some(v) = &vai_gui {
+                obj.insert("vai".to_string(), json!(v));
+            } else if !obj.contains_key("vai") {
+                return Err(loi400("Trường «vai» không hợp lệ (khuôn [a-z0-9_]{1,32})."));
+            }
+            if let Some(ten) = &ten_gui {
+                obj.insert("ten".to_string(), json!(ten));
+            } else if !obj.contains_key("ten") {
+                obj.insert("ten".to_string(), json!(""));
+            }
+            match &goi_gui {
+                Some(Some(g)) if g != "tu_chon" => {
+                    obj.insert("goi".to_string(), json!(g));
+                    obj.insert("quyen".to_string(), quyen::viet(&quyen::goi(g).unwrap_or_default()));
+                }
+                Some(Some(g)) => {
+                    obj.insert("goi".to_string(), json!(g));
+                    match &quyen_gui {
+                        Some(Some(q)) => {
+                            obj.insert("quyen".to_string(), quyen::viet(q));
+                        }
+                        Some(None) => {
+                            obj.insert("quyen".to_string(), json!({}));
+                        }
+                        None => {
+                            obj.entry("quyen").or_insert_with(|| json!({}));
+                        }
+                    }
+                }
+                Some(None) => {
+                    obj.remove("goi");
+                    match &quyen_gui {
+                        Some(Some(q)) => {
+                            obj.insert("quyen".to_string(), quyen::viet(q));
+                        }
+                        _ => {
+                            obj.remove("quyen");
+                        }
+                    }
+                }
+                None => match &quyen_gui {
+                    Some(Some(q)) => {
+                        obj.insert("quyen".to_string(), quyen::viet(q));
+                        obj.insert("goi".to_string(), json!("tu_chon"));
+                    }
+                    Some(None) => {
+                        obj.remove("quyen");
+                        obj.remove("goi");
+                    }
+                    None => {}
+                },
+            }
+            match het_gui {
+                Some(Some(giay)) => {
+                    obj.insert("het_han".to_string(), json!(unix_now_secs() + giay));
+                }
+                Some(None) => {
+                    obj.remove("het_han");
+                }
+                // Chặn mà không nói tới bao giờ là chặn hẳn: hạn của quyền cũ không được tự mở chặn.
+                None if vai_gui.as_deref() == Some("chan") => {
+                    obj.remove("het_han");
+                }
+                None => {}
+            }
+            if obj.get("vai").and_then(Value::as_str) == Some("chan") {
+                if matches!(goi_gui, Some(Some(_))) || matches!(quyen_gui, Some(Some(_))) {
+                    return Err(loi400("Người đang bị chặn không nhận quyền: đổi vai trước."));
+                }
+                obj.remove("quyen");
+                obj.remove("goi");
+            }
+            // Quản trị không đi kèm quyền theo tab hay hạn.
+            if obj.get("vai").and_then(Value::as_str) == Some("quan_tri")
+                && (obj.contains_key("quyen") || obj.contains_key("het_han"))
+            {
+                return Err(loi400("Vai «quan_tri» không đi kèm «quyen» hoặc hạn."));
+            }
+        }
+        match vi_tri {
+            Some(i) => ds[i] = muc.clone(),
+            None => ds.push(muc.clone()),
         }
         ghi_so_raw(state, &so)?;
-    }
+        muc
+    };
     Ok(json_no_store(muc))
 }
 
@@ -1087,6 +1544,99 @@ mod thu_tep {
     }
 }
 
+/// Bảng tab giao được kèm tên và các gói, để web vẽ ô tích. Chỉ quản trị.
+async fn api_bang_quyen(State(state): State<AppState>, req: Request) -> Response {
+    if let Err(loi) = can_quan_tri(&state, &req) {
+        return loi_no_store(loi);
+    }
+    let mut tab: Vec<Value> = quyen::TAB
+        .iter()
+        .filter(|t| !t.chi_quan_tri)
+        .map(|t| json!({ "ma": t.ma, "ten": t.ten, "chi_quan_tri": false }))
+        .collect();
+    // Module đang chạy có thiết bị hay công cụ, danh mục không khai `quyen_tab` và không có
+    // trong bảng kèm bản phát hành thì có ô quyền riêng `module.<id>`, xếp theo id.
+    // Tính lúc hỏi: cài xong là thấy, gỡ là mất.
+    let catalog = nap_snapshot_va_model(&state.cau_hinh.data_dir).catalog;
+    for (id, module) in state.module_rust.tat_ca() {
+        if module.clone().thiet_bi().is_none()
+            || quyen::co_trong_bang(&id)
+            || catalog.get(&id).is_some_and(|muc| muc.quyen_tab.is_some())
+        {
+            continue;
+        }
+        let ten = catalog
+            .get(&id)
+            .map(|muc| muc.ten.trim())
+            .filter(|ten| !ten.is_empty())
+            .unwrap_or(&id);
+        tab.push(json!({
+            "ma": format!("module.{id}"),
+            "ten": format!("Module › {ten}"),
+            "chi_quan_tri": false
+        }));
+    }
+    let mut goi: Vec<Value> = quyen::GOI
+        .iter()
+        .map(|(ma, ten, _)| json!({ "ma": ma, "ten": ten, "quyen": quyen::viet(&quyen::goi(ma).unwrap_or_default()) }))
+        .collect();
+    goi.push(json!({ "ma": "tu_chon", "ten": "Tuỳ chọn", "quyen": {} }));
+    json_no_store(json!({ "tab": tab, "goi": goi }))
+}
+
+/// Một lượt dọn bản ghi quá hạn: xoá quyền/gói/hạn, đổi vai thành `la`, báo quản trị đúng một lần.
+/// Đọc lại trong khoá ghi nên quản trị vừa gia hạn trong lúc đó thì để nguyên.
+pub(crate) async fn don_het_han(state: &AppState) {
+    let da_go: Vec<String> = {
+        let _g = giu(&state.quan_tri.kenh_vao.khoa_ghi);
+        let Ok(mut so) = doc_so_raw(state) else {
+            return;
+        };
+        let Some(ds) = so.get_mut("nguoi").and_then(Value::as_array_mut) else {
+            return;
+        };
+        let mut cau = Vec::new();
+        for x in ds.iter_mut() {
+            if !da_het_han(x) {
+                continue;
+            }
+            let Some(obj) = x.as_object_mut() else {
+                continue;
+            };
+            let ten = obj
+                .get("ten")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .or_else(|| obj.get("nguoi_id").and_then(Value::as_str))
+                .unwrap_or("không tên")
+                .to_string();
+            let kenh = obj.get("module").and_then(Value::as_str).unwrap_or("").to_string();
+            go_quyen(obj);
+            obj.insert("vai".to_string(), json!("la"));
+            cau.push(format!("Đã hết hạn quyền của {ten} trên {kenh}."));
+        }
+        if cau.is_empty() {
+            return;
+        }
+        if ghi_so_raw(state, &so).is_err() {
+            // Chưa ghi được thì chưa báo; lượt sau thử lại, tránh báo hai lần.
+            return;
+        }
+        cau
+    };
+    for cau in da_go {
+        thong_bao::bao_loi(state, thong_bao::HET_HAN_QUYEN, &cau).await;
+    }
+}
+
+/// Việc nền của kênh vào: một phút một lần dọn quyền quá hạn.
+pub async fn chay_nen(state: AppState) {
+    loop {
+        don_het_han(&state).await;
+        tokio::time::sleep(Duration::from_secs(60)).await;
+    }
+}
+
 /// Dựng router con cho `/api/kenh-vao/*`.
 pub fn tao_router() -> Router<AppState> {
     Router::new()
@@ -1098,4 +1648,5 @@ pub fn tao_router() -> Router<AppState> {
         .route("/api/kenh-vao/la", get(api_lay_nguoi_la))
         .route("/api/kenh-vao/lenh", get(api_lay_danh_sach_lenh))
         .route("/api/kenh-vao/trang-thai", get(api_lay_trang_thai))
+        .route("/api/quyen/bang", get(api_bang_quyen))
 }
