@@ -131,6 +131,8 @@ impl NhaCungCapChat for Ai {
             assert_eq!(tin.len(), 1);
             self.chon_do.lock().expect("khoá").push(tat_ca);
             (*self.dap_chon_do.lock().expect("khoá")).to_string()
+        } else if tat_ca.starts_with("Người trong nhà vừa gửi một tệp") {
+            json!({"ve": if tat_ca.contains("Câu nhắn: «bên trái") { "tep" } else { "khac" }}).to_string()
         } else if tat_ca.starts_with("Chọn nguồn để trả lời câu của người trong nhà.") {
             assert_eq!(tin.len(), 1);
             self.chon_nguon.lock().expect("khoá").push(tat_ca);
@@ -1084,6 +1086,30 @@ async fn tro_vao_mot_mon_ma_ai_chon_ca_nhom_thi_hoi_lai() {
         assert!(lam > 0 || (!r.contains("cả ba") && !r.contains("⏭") && r.contains("3. ")), "{cau}: {r}");
         assert_eq!(c.ai.mot_mon.lock().expect("khoá").len(), hoi_ai, "{cau}");
     }
+}
+
+/// «Tắt đèn đó rồi bật lại»: AI chọn cả nhóm cho cả hai việc; thu về một món thì thu cả hai, không bật lại mấy đèn không ai nhắc.
+#[tokio::test]
+async fn tro_vao_mot_mon_thi_viec_di_kem_cung_mot_mon() {
+    let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            return json!({"tra_loi": "Dạ xong."});
+        }
+        let viec: Vec<Value> = ["tat", "bat"].iter().flat_map(|v| ["Đèn trần", "Đèn hiên", "Đèn tranh"].map(|x| json!({"ma": ma(t, x), "hanh_dong": v}))).collect();
+        json!({"viec": viec, "tra_loi": "Em làm cả ba đèn rồi ạ."})
+    }, false)
+    .await;
+    let den = |id: &str, ten: &str| {
+        let (mut m, tt) = muc_loc(id, ten, "", "light", json!("on"), false);
+        m["rui_ro_mac_dinh"] = json!("ghi");
+        m["tinh_nang"] = json!([{"hanh_dong": "tat", "mo_ta": "Tắt đèn"}, {"hanh_dong": "bat", "mo_ta": "Bật đèn. Chỉ dùng khi người dùng nhờ bật."}]);
+        (m, tt)
+    };
+    dang_ky_loc(&c, NguonLoc::moi("nha-loc", "loc", vec![den("loc.a", "Đèn trần"), den("loc.b", "Đèn hiên"), den("loc.c", "Đèn tranh")])).await;
+    *c.ai.dap_mot_mon.lock().expect("khoá") = r#"{"chu_chi_mon":"đèn đó","so":"mot"}"#;
+    let r = c.nhan("chu", "tắt đèn đó rồi bật lại giùm anh").await;
+    assert!(!r.contains("Bật đèn · Đèn hiên") && !r.contains("Bật đèn · Đèn tranh") && !r.contains("cả ba"), "{r}");
+    assert!(!r.contains("Chỉ dùng khi"), "lời dặn cho AI không đưa người dùng đọc: {r}");
 }
 
 /// «Nhắc tắt đèn» là nhờ nhắn để người đó tự tắt: nguồn chỉ là nhắc hẹn thì AI có kèm việc cũng bỏ. Nguồn nhà thì máy tự làm như cũ.
@@ -3862,7 +3888,7 @@ async fn ai_local_chon_model_nao_cung_qua_tro_ly() {
         ("khoá quản trị", qt(&c.st, "POST", "/v1/chat/completions", hoi("tai-nha/mot")).await),
         ("khoá khách", goi(&c.st, "POST", "/v1/chat/completions", Some(&khach), hoi("tai-nha/mot")).await),
         ("cầu nối", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), hoi("cau-noi/mot")).await; (r.0, r.1) }),
-        ("kèm ảnh", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), anh).await; (r.0, r.1) }),
+        ("kèm ảnh", { let r = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), anh.clone()).await; (r.0, r.1) }),
     ];
     // Tài khoản thường trên web bị chặn hẳn ở `/v1`.
     for (pt, duong, than) in [("GET", "/v1/models", json!({})), ("POST", "/v1/chat/completions", hoi("tai-nha/mot"))] {
@@ -3875,6 +3901,14 @@ async fn ai_local_chon_model_nao_cung_qua_tro_ly() {
     }
     // Qua trợ lý thì một câu hỏi model nhiều lần; đi thẳng thì đúng một lần mỗi lượt.
     assert_eq!((c.ai.model_da_hoi.lock().expect("khoá").len(), c.nha.da_lam().len()), (da_hoi + 4, lam), "không lượt nào ở trên được tới trợ lý");
+
+    // Câu ngay sau ảnh: hỏi tiếp về ảnh thì chính model đọc, còn việc khác vẫn qua trợ lý.
+    for (cau, them) in [("bên trái là cái gì", 0), ("bat den bep giup anh", 1)] {
+        let than = json!({"model": "tai-nha/mot", "messages": [anh["messages"][0], {"role": "assistant", "content": "Dạ."}, {"role": "user", "content": cau}]});
+        let (ma, v, _) = goi_phien(&c.st, "POST", "/v1/chat/completions", Some(&cookie), Some(&csrf), than).await;
+        assert_eq!(ma, 200, "{cau}: {v}");
+        assert_eq!(c.nha.da_lam().len(), lam + them, "{cau}: {v}");
+    }
 
     // Máy khai tại nhà mà địa chỉ ở ngoài thì không phải trong nhà.
     c.tam.ghi("tu_xa.json", &json!({"modules": [{"id": "tai-nha", "ten": "x", "tien_to": "tai-nha", "base_url": "http://203.0.113.9:1/v1", "bat": true, "la_nut_gpu": true, "kha_nang": ["chat"]}]}));

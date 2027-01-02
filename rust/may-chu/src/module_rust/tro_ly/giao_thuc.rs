@@ -600,7 +600,9 @@ fn dong_muc_voi(ma: &str, muc: &Map<String, Value>, viec: &[String], tran: usize
     let tn = muc.get("tinh_nang").cloned().unwrap_or_default();
     for v in viec.iter().take(tran) {
         let ts = lay_luoc_do_tham_so(&tn, v).map(tham_so).unwrap_or_default();
-        ra.push_str(&format!("\n   - {v}: {}{ts}", ten_viec(muc, v)));
+        // AI đọc cả lời dặn sau tên việc; người dùng chỉ thấy tên việc (`ten_viec`).
+        let khai = tn.as_array().into_iter().flatten().find(|t| t["hanh_dong"] == *v).map(|t| mot_dong(&t["mo_ta"], 300)).filter(|s| !s.is_empty());
+        ra.push_str(&format!("\n   - {v}: {}{ts}", khai.unwrap_or_else(|| v.clone())));
     }
     if viec.len() > tran {
         ra.push_str(&format!("\n   (còn {} việc khác, dùng \"tim\" để xem)", viec.len() - tran));
