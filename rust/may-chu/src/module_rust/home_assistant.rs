@@ -882,7 +882,7 @@ impl HomeAssistant {
         };
         match lo.unwrap_or_else(|_| Err("quá 3 giây".into())) {
             Ok((lo, vat_ly)) => {
-                ds.lo = lo;
+                ds.lo = lo_da_doc(lo);
                 // Sổ hỏng/quá hạn: giữ bảng vật lý đọc lần trước.
                 ds.vat_ly = vat_ly.unwrap_or_else(|| dem.as_ref().map(|d| d.1.vat_ly.clone()).unwrap_or_default());
             }
@@ -992,7 +992,7 @@ impl HomeAssistant {
             })
             .collect();
         let mut ra = json!({
-            "lo_dien": (!nha.lo.is_empty()).then(|| nha.lo.contains(eid)),
+            "lo_dien": (!nha.lo.is_empty()).then(|| !eid.is_empty() && nha.lo.contains(eid)),
             "id": format!("{}.{eid}", self.tien_to),
             "ten": ten.unwrap_or_else(|| sach(eid, 100)),
             "loai": mien,
@@ -1827,6 +1827,15 @@ fn danh_sach_automation(ds: &[Value], nhom: &[String], id: Option<&str>) -> Resu
     Ok(danh_sach)
 }
 
+/// Đọc thành công mà không mục nào lộ diện thì ghi dấu mã rỗng (mã thực thể thật không bao giờ rỗng):
+/// tập rỗng trần nghĩa là chưa đọc được lần nào, còn tập có dấu nghĩa là rỗng thật nên mọi mục đều không lộ diện.
+fn lo_da_doc(mut lo: HashSet<String>) -> HashSet<String> {
+    if lo.is_empty() {
+        lo.insert(String::new());
+    }
+    lo
+}
+
 fn ds_trinh_phat(tho: &[u8]) -> Vec<String> {
     serde_json::from_slice::<Vec<String>>(tho).unwrap_or_default()
 }
@@ -1837,6 +1846,20 @@ fn chon_trinh_phat(tho: &[u8]) -> Result<String, String> {
         return Err("Có nhiều cấu hình «TriTue YouTube Player», cần chọn một cấu hình bằng cách chỉ bật cấu hình muốn dùng trong mục Thiết bị và dịch vụ của Home Assistant.".into());
     }
     ds.pop().ok_or_else(|| "Home Assistant chưa cài tích hợp «TriTue YouTube Player» nên chưa phát ra loa được.".into())
+}
+
+#[cfg(test)]
+#[test]
+fn lo_rong_that_khac_chua_doc_duoc() {
+    // Chưa đọc được: tập rỗng trần, `mo_ta` trả null và `khong_lo_dien` không ẩn mục nào theo danh sách này.
+    assert!(HashSet::<String>::new().is_empty());
+    // Đọc thành công rỗng thật: có dấu đã đọc, không chứa mã thật nào nên mọi mục là không lộ diện.
+    let rong_that = lo_da_doc(HashSet::new());
+    assert!(!rong_that.is_empty());
+    assert!(!rong_that.contains("light.thu"));
+    // Đọc thành công có mục: giữ nguyên, không thêm dấu.
+    let co_muc = lo_da_doc(HashSet::from(["light.thu".to_string()]));
+    assert_eq!(co_muc, HashSet::from(["light.thu".to_string()]));
 }
 
 #[cfg(test)]

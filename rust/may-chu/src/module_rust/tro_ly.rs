@@ -1841,7 +1841,7 @@ impl Luot {
                 let ngay = chrono::DateTime::from_timestamp(*luc, 0).map(|d| d.with_timezone(&NHA).format("%d/%m/%Y %H:%M").to_string()).unwrap_or_default();
                 let duoi = match loai.as_deref() {
                     Some("so_lieu") => " (số lúc đó)",
-                    Some("hong") => " (lần đó chưa làm được)",
+                    Some("hong") => " (lần đó chưa làm được, hoặc người dùng đã báo là sai: không dùng lại)",
                     _ => "",
                 };
                 format!("{ngay} {}: {}{duoi}", if vai == "user" { "Người dùng" } else { "Em" }, chu.chars().take(400).collect::<String>())
