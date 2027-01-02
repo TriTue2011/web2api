@@ -1588,6 +1588,8 @@ async function ve(lamMoi = false) {
   // Hỏi hàm chặn trước khi đổi tab; trả false thì giữ tab và trả địa chỉ cũ,
   // hàm lỗi thì cho rời.
   const diaChiCu = khoaHienTai || khoaTab;
+  // Đang hỏi có rời không mà địa chỉ đã về chỗ cũ (bấm Quay lại): vẫn ở tab này, đừng dựng lại.
+  if (dangHoiRoiTab && location.hash === diaChiCu) return;
   if (chanRoiTab && diaChiCu
     && location.hash !== diaChiCu && location.hash !== khoaTab) {
     const duongMoi = phanTichHash();
@@ -1600,6 +1602,8 @@ async function ve(lamMoi = false) {
       let duocRoi = true;
       try { duocRoi = (await chanRoiTab()) !== false; } catch { duocRoi = true; }
       dangHoiRoiTab = false;
+      // Trong lúc hỏi, địa chỉ đã về chỗ cũ: không còn rời tab nữa.
+      if (location.hash === diaChiCu) return;
       if (!duocRoi) {
         thayDuong(diaChiCu);
         const oChon = chonTabVung?.querySelector('select[data-chon-tab]');

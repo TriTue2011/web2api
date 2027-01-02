@@ -4,6 +4,7 @@
 //! Module đọc được thiết bị của module khác nên phải khai `chi_quan_tri` cho hành động nào trả lại dữ liệu đó, kẻo khoá khách chỉ
 //! được cấp một module lại nhìn thấy cả nhà.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use axum::http::StatusCode;
@@ -110,6 +111,29 @@ impl CongNha {
     /// như mất quyền.
     pub fn vai(&self, module: &str, nguoi: &str) -> Result<String, String> {
         kenh_vao::tra_vai(&self.0, module, nguoi).map_err(|e| e.thong_diep)
+    }
+
+    /// Quyền theo tab hiện tại của một người trong sổ kênh vào; `None` là người cũ chưa có
+    /// quyền kiểu mới, `Err` là không đọc được sổ.
+    pub fn quyen(&self, module: &str, nguoi: &str) -> Result<Option<crate::quyen::Quyen>, String> {
+        kenh_vao::tra_quyen(&self.0, module, nguoi).map_err(|e| e.thong_diep)
+    }
+
+    /// Khai báo `quyen_tab` trong manifest của mọi module đã cài, đọc một lần đầu lượt
+    /// cho cả lượt; module không khai thì giá trị `None`. `AppState` không có trường
+    /// snapshot nên đọc thẳng manifest trong thư mục module, không đọc theo từng mục.
+    pub fn quyen_tab(&self) -> BTreeMap<String, Option<Value>> {
+        let goc = std::path::Path::new(&self.0.cau_hinh.data_dir).join("modules");
+        let mut ra = BTreeMap::new();
+        if let Ok(ds) = std::fs::read_dir(goc) {
+            for muc in ds.flatten() {
+                let Some(id) = muc.file_name().to_str().map(str::to_string) else { continue };
+                let Ok(tho) = std::fs::read_to_string(muc.path().join("manifest.json")) else { continue };
+                let Ok(mf) = serde_json::from_str::<Value>(&tho) else { continue };
+                ra.insert(id, mf.get("quyen_tab").cloned());
+            }
+        }
+        ra
     }
 
     /// Vai lúc này của người gọi từ web (`quan_tri` là khoá quản trị, `nguoi_dung:<id>` là tài khoản). Tài khoản đã xoá, bị tắt hay không

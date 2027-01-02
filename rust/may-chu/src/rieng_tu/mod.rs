@@ -135,12 +135,17 @@ fn ghi_nhan_san(v: &Value, bang: &mut Bang) {
 
 /// Giá trị mẫu cũng phải dùng số thay thế hợp lệ trong khuôn chứa nó.
 fn ghi_khuon(khuon: &Value, bang: &mut Bang, duong: &Duong) {
-    ghi_khuon_trong(khuon, khuon, bang, duong, &mut Vec::new());
+    ghi_khuon_trong(khuon, khuon, bang, duong, &mut Vec::new(), &mut 0);
 }
 
 /// `$defs`/`definitions` không tự ghi đường ở gốc: chỉ ghi khi có `$ref` dùng tới,
-/// tại đúng đường của nơi dùng. `dang` giữ các tham chiếu đang mở để vòng tự trỏ dừng lại.
-fn ghi_khuon_trong(khuon: &Value, goc: &Value, bang: &mut Bang, duong: &Duong, dang: &mut Vec<(String, Duong)>) {
+/// tại đúng đường của nơi dùng. `dang` giữ tên các `$ref` đang mở trên đường đi (không theo đường thuộc tính, nên cây đệ quy hai nhánh
+/// không nhân đôi lượt duyệt); `dem` là trần tổng số nút đã duyệt.
+fn ghi_khuon_trong(khuon: &Value, goc: &Value, bang: &mut Bang, duong: &Duong, dang: &mut Vec<String>, dem: &mut usize) {
+    *dem += 1;
+    if *dem > 50_000 {
+        return;
+    }
     let Some(o) = khuon.as_object() else { return };
     for (k, x) in o {
         match k.as_str() {
@@ -151,10 +156,10 @@ fn ghi_khuon_trong(khuon: &Value, goc: &Value, bang: &mut Bang, duong: &Duong, d
                 }
             }
             "$ref" => {
-                // Trần độ sâu cho khuôn đệ quy: mỗi vòng đệ quy đường lại dài thêm nên không tự trùng.
+                // `$ref` đang mở thì không mở lại, dù đường thuộc tính đã dài thêm; trần độ sâu giữ cho chuỗi tham chiếu khác nhau.
                 if let Some(tham) = x.as_str()
                     && dang.len() < 32
-                    && !dang.contains(&(tham.to_owned(), duong.clone()))
+                    && !dang.iter().any(|r| r == tham)
                     && let Some(duong_dan) = tham.strip_prefix('#')
                 {
                     // Giải mã mảnh URI trước khi tra JSON Pointer, như lúc che tham chiếu.
@@ -173,8 +178,8 @@ fn ghi_khuon_trong(khuon: &Value, goc: &Value, bang: &mut Bang, duong: &Duong, d
                         }
                     }
                     if let Some(dich) = goc.pointer(&String::from_utf8_lossy(&byte)) {
-                        dang.push((tham.to_owned(), duong.clone()));
-                        ghi_khuon_trong(dich, goc, bang, duong, dang);
+                        dang.push(tham.to_owned());
+                        ghi_khuon_trong(dich, goc, bang, duong, dang, dem);
                         dang.pop();
                     }
                 }
@@ -182,29 +187,29 @@ fn ghi_khuon_trong(khuon: &Value, goc: &Value, bang: &mut Bang, duong: &Duong, d
             "$defs" | "definitions" => {}
             "properties" => {
                 for (ten, muc) in x.as_object().into_iter().flatten() {
-                    ghi_khuon_trong(muc, goc, bang, &duong.con(ten), dang);
+                    ghi_khuon_trong(muc, goc, bang, &duong.con(ten), dang, dem);
                 }
             }
             "dependentSchemas" | "patternProperties" => {
                 for (_, muc) in x.as_object().into_iter().flatten() {
-                    ghi_khuon_trong(muc, goc, bang, duong, dang);
+                    ghi_khuon_trong(muc, goc, bang, duong, dang, dem);
                 }
             }
             "items" | "prefixItems" => {
                 if let Some(ds) = x.as_array() {
                     for (i, muc) in ds.iter().enumerate() {
-                        ghi_khuon_trong(muc, goc, bang, &duong.muc(Some(i)), dang);
+                        ghi_khuon_trong(muc, goc, bang, &duong.muc(Some(i)), dang, dem);
                     }
                 } else {
-                    ghi_khuon_trong(x, goc, bang, &duong.muc(None), dang);
+                    ghi_khuon_trong(x, goc, bang, &duong.muc(None), dang, dem);
                 }
             }
             "allOf" | "anyOf" | "oneOf" => {
                 for muc in x.as_array().into_iter().flatten() {
-                    ghi_khuon_trong(muc, goc, bang, duong, dang);
+                    ghi_khuon_trong(muc, goc, bang, duong, dang, dem);
                 }
             }
-            "additionalProperties" | "contains" | "not" | "if" | "then" | "else" => ghi_khuon_trong(x, goc, bang, duong, dang),
+            "additionalProperties" | "contains" | "not" | "if" | "then" | "else" => ghi_khuon_trong(x, goc, bang, duong, dang, dem),
             _ => {}
         }
     }
@@ -336,6 +341,33 @@ fn no_rang_buoc(v: &mut Value, chu: &[String]) {
     }
 }
 
+/// Nhãn dài hơn giới hạn ở nút `$ref` dùng chung: miễn đúng nhãn ấy khỏi tham chiếu tại chỗ áp,
+/// không sửa nút dùng chung cho các nơi khác. Chỉ đi theo `allOf` (ràng buộc cùng áp lên một giá trị).
+fn no_tham_chieu_dai(v: &mut Value, chu: &[String]) {
+    let Some(o) = v.as_object_mut() else { return };
+    if let Some(ds) = o.get_mut("allOf").and_then(Value::as_array_mut) {
+        for muc in ds {
+            no_tham_chieu_dai(muc, chu);
+        }
+    }
+    let mut mien = Vec::new();
+    for k in ["$ref", "$dynamicRef"] {
+        if let Some(tham) = o.remove(k) {
+            mien.push(json!({"anyOf": [{(k): tham}, {"enum": chu}]}));
+        }
+    }
+    if mien.is_empty() {
+        return;
+    }
+    let mut ds = match o.remove("allOf") {
+        Some(Value::Array(ds)) => ds,
+        Some(khac) => vec![khac],
+        None => Vec::new(),
+    };
+    ds.extend(mien);
+    o.insert("allOf".into(), Value::Array(ds));
+}
+
 /// Giữ các ràng buộc còn chấp nhận được giá trị sau khi che.
 fn che_khuon(v: &mut Value, bang: &mut Bang) {
     let mut truoc = Vec::new();
@@ -349,6 +381,7 @@ fn che_khuon(v: &mut Value, bang: &mut Bang) {
         return;
     }
     let chu: Vec<String> = sau.iter().filter_map(Value::as_str).map(str::to_owned).collect();
+    let doi: Vec<String> = truoc.iter().zip(&sau).filter(|(t, s)| t != s).filter_map(|(_, s)| s.as_str()).map(str::to_owned).collect();
     let giu_ngan = ngan.as_ref().and_then(Value::as_u64).is_some_and(|n| chu.iter().all(|s| s.chars().count() as u64 >= n));
     let giu_dai = dai.as_ref().and_then(Value::as_u64).is_some_and(|n| chu.iter().all(|s| s.chars().count() as u64 <= n));
     no_rang_buoc(v, &chu);
@@ -359,6 +392,9 @@ fn che_khuon(v: &mut Value, bang: &mut Bang) {
         if giu_dai && let Some(n) = dai {
             o.insert("maxLength".into(), n);
         }
+    }
+    if !doi.is_empty() {
+        no_tham_chieu_dai(v, &doi);
     }
 }
 
@@ -439,6 +475,49 @@ fn che_nut_khuon(v: &mut Value, bang: &mut Bang) {
     }
 }
 
+/// Chỉ phần dữ liệu base64 của `data:` được giữ nguyên; đầu URI và chữ quanh nó vẫn qua bộ che.
+fn che_chu_co_data(s: &str, bang: &mut Bang) -> String {
+    let mut ra = String::new();
+    let mut con = s;
+    loop {
+        let Some(dau_data) = con.find("data:") else {
+            ra.push_str(&bang.che_giai_ma(con));
+            break;
+        };
+        let Some(vi_tri) = con[dau_data..].find(";base64,").map(|i| dau_data + i) else {
+            ra.push_str(&bang.che_giai_ma(con));
+            break;
+        };
+        let dau = &con[..vi_tri];
+        // Đầu URI không có khoảng trắng hay dấu nháy; có thì đây chỉ là chữ thường nhắc tới `data:`.
+        if dau[dau_data..].contains(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '<' | '>')) {
+            let het = dau_data + "data:".len();
+            ra.push_str(&bang.che_giai_ma(&con[..het]));
+            con = &con[het..];
+            continue;
+        }
+        let sau = &con[vi_tri + ";base64,".len()..];
+        let dai = sau.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_')).count();
+        // «10.0.0.27», «0901234567»: chữ thường mượn đầu `data:`. Dữ liệu thật không dính tiếp dấu câu rồi chữ, và không chỉ toàn số.
+        let mut ke = sau[dai..].chars();
+        let dinh_tiep = match ke.next() {
+            Some('@') => true,
+            Some('.' | ':' | '%') => ke.next().is_some_and(char::is_alphanumeric),
+            _ => false,
+        };
+        if dai == 0 || dinh_tiep || sau[..dai].bytes().all(|b| b.is_ascii_digit()) {
+            // Không phải dữ liệu base64 thật: che cả đoạn như chữ thường.
+            ra.push_str(&bang.che_giai_ma(con));
+            break;
+        }
+        ra.push_str(&bang.che_giai_ma(dau));
+        ra.push_str(";base64,");
+        ra.push_str(&sau[..dai]);
+        con = &sau[dai..];
+    }
+    ra
+}
+
 /// Che chữ trong thân chat, giữ các trường điều khiển và dữ liệu tệp.
 fn che_than(v: &mut Value, bang: &mut Bang, duong: &[&str]) {
     if matches!(duong,
@@ -468,7 +547,7 @@ fn che_than(v: &mut Value, bang: &mut Bang, duong: &[&str]) {
                 | ["messages", "reasoning_details", "data" | "id" | "format" | "type"]
                 // Chữ ký suy luận phải về đúng nguyên văn cho nơi đã cấp, đổi một ký tự là bị từ chối.
                 | [.., "thought_signature" | "signature" | "encrypted_content"]
-            ) || (s.starts_with("data:") && s.contains(";base64,"))
+            )
             {
                 return;
             }
@@ -479,7 +558,7 @@ fn che_than(v: &mut Value, bang: &mut Bang, duong: &[&str]) {
             if la_doi_so {
                 *s = bang.che_chuoi_doi_so(s);
             } else {
-                *s = bang.che_giai_ma(s);
+                *s = che_chu_co_data(s, bang);
             }
         }
         // Phần tử mảng vẫn thuộc cùng đường dẫn giao thức.
@@ -1285,7 +1364,8 @@ fn giay_mp4(than: &[u8]) -> Option<f64> {
     let (dau, cuoi) = hop(&than[moov_dau..moov_cuoi], b"mvhd")?;
     let mvhd = &than[moov_dau + dau..moov_dau + cuoi];
     let u32_tai = |i: usize| mvhd.get(i..i + 4).and_then(|b| b.try_into().ok()).map(u32::from_be_bytes);
-    let (timescale, duration) = match mvhd.first()? {
+    let ban = *mvhd.first()?;
+    let (timescale, duration) = match ban {
         0 => (u32_tai(12)? as u64, u32_tai(16)? as u64),
         1 => {
             let duration = mvhd.get(24..32).and_then(|b| b.try_into().ok()).map(u64::from_be_bytes)?;
@@ -1293,7 +1373,8 @@ fn giay_mp4(than: &[u8]) -> Option<f64> {
         }
         _ => return None,
     };
-    if timescale == 0 {
+    // Thời lượng toàn bit 1 nghĩa là chưa biết, coi như không đọc được.
+    if timescale == 0 || duration == if ban == 0 { u32::MAX as u64 } else { u64::MAX } {
         return None;
     }
     Some(duration as f64 / timescale as f64)
@@ -1352,6 +1433,22 @@ mod tests_usage {
     }
 
     #[test]
+    fn khuon_cay_nhi_phan_de_quy_khong_nhan_doi_luot_duyet() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![] };
+        let mut than = json!({"messages": [{"role": "user", "content": "chào"}],
+            "tools": [{"type": "function", "function": {"name": "thu", "parameters": {
+                "$ref": "#/$defs/cay",
+                "$defs": {"cay": {"type": "object", "properties": {
+                    "trai": {"$ref": "#/$defs/cay"},
+                    "phai": {"$ref": "#/$defs/cay"}
+                }}}
+            }}}]});
+        let bat_dau = std::time::Instant::now();
+        loc_chat(&mut than, &cd).ok().expect("lọc");
+        assert!(bat_dau.elapsed() < std::time::Duration::from_secs(1), "{:?}", bat_dau.elapsed());
+    }
+
+    #[test]
     fn chu_ky_suy_luan_va_tep_nhung_giu_nguyen() {
         let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![] };
         let ky = "GiaAbC123dEfGhI456jKlMnO789pQr";
@@ -1369,6 +1466,28 @@ mod tests_usage {
         assert_eq!(goi["reasoning_details"][0]["data"], ky);
         assert_eq!(goi["tool_calls"][0]["extra_content"]["google"]["thought_signature"], ky);
         assert_eq!(hoi["content"][0]["video_url"]["url"], video);
+    }
+
+    #[test]
+    fn data_trong_van_ban_chi_giu_phan_base64() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec![] };
+        let thu = "ai@vidu.test";
+        let mut than = json!({"messages": [{"role": "user", "content": [
+            {"type": "text", "text": format!("xem data:text/plain;name={thu};base64,QUJDRA== xong {thu}")},
+            {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,QUJD"}}
+        ]}]});
+        loc_chat(&mut than, &cd).ok().expect("lọc");
+        let m = than["messages"].as_array().expect("tin").last().expect("tin cuối");
+        let chu = m["content"][0]["text"].as_str().expect("văn bản");
+        assert!(!chu.contains(thu), "{chu}");
+        assert!(chu.contains("[[EMAIL_1]]"), "{chu}");
+        assert!(chu.contains(";base64,QUJDRA=="), "{chu}");
+        assert_eq!(m["content"][1]["video_url"]["url"], "data:video/mp4;base64,QUJD");
+        for rieng in ["10.0.0.27", "0901234567"] {
+            let mut than = json!({"messages": [{"role": "user", "content": format!("xem data:text/plain;base64,{rieng}")}]});
+            loc_chat(&mut than, &cd).ok().expect("lọc");
+            assert!(!than.to_string().contains(rieng), "{than}");
+        }
     }
 
     #[test]
@@ -1541,6 +1660,32 @@ mod tests_usage {
     }
 
     #[test]
+    fn hang_so_da_che_khong_bi_gioi_han_dai_o_nut_tham_chieu_dung_chung() {
+        let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cum1".into()] };
+        let mut than = json!({
+            "messages": [{"role": "user", "content": "chào"}],
+            "tools": [{"type": "function", "function": {"name": "thu", "parameters": {
+                "type": "object",
+                "properties": {
+                    "x": {"const": "cum1", "$ref": "#/$defs/ma"},
+                    "y": {"$ref": "#/$defs/ma"}
+                },
+                "$defs": {"ma": {"type": "string", "maxLength": 4}}
+            }}}]
+        });
+        loc_chat(&mut than, &cd).ok().expect("lọc");
+        let khuon = &than["tools"][0]["function"]["parameters"];
+        let x = &khuon["properties"]["x"];
+        assert_eq!(x["const"], "[[RIENG_1]]");
+        assert!(x.get("$ref").is_none(), "{x}");
+        assert_eq!(x["allOf"][0]["anyOf"][0]["$ref"], "#/$defs/ma");
+        assert_eq!(x["allOf"][0]["anyOf"][1]["enum"], json!(["[[RIENG_1]]"]));
+        // Nút dùng chung và nơi dùng khác giữ nguyên giới hạn.
+        assert_eq!(khuon["$defs"]["ma"]["maxLength"], 4);
+        assert_eq!(khuon["properties"]["y"]["$ref"], "#/$defs/ma");
+    }
+
+    #[test]
     fn nhan_trong_tin_khong_bi_cap_cho_mo_ta_ham() {
         let cd = CaiDat { che_chu: true, tep_ra_ngoai: true, tu_rieng: vec!["cụm giả".into()] };
         let mut than = json!({
@@ -1663,6 +1808,8 @@ mod tests_usage {
         };
         assert_eq!(dem_ket_qua_than("video", &mp4(0, 600, 6_000)), 10.0);
         assert_eq!(dem_ket_qua_than("video", &mp4(1, 1_000, 5_000)), 5.0);
+        assert_eq!(dem_ket_qua_than("video", &mp4(0, 600, u32::MAX as u64)), 0.0);
+        assert_eq!(dem_ket_qua_than("video", &mp4(1, 1_000, u64::MAX)), 0.0);
         assert_eq!(dem_ket_qua_than("video", &mp4(0, 0, 6_000)), 0.0);
         assert_eq!(dem_ket_qua_than("video", b"khong phai mp4"), 0.0);
         assert_eq!(dem_ket_qua_than("video", &[0, 0, 0, 4, b'm', b'o', b'o', b'v']), 0.0);

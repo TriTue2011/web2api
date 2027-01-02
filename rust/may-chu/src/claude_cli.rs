@@ -821,6 +821,7 @@ impl ClaudeCli {
         let mut ket = KetThuc::default();
         let mut thanh_cong = false;
         let mut dung_vi_dai = false;
+        let mut da_loi_goi = false;
         let mut han_im = Instant::now() + IM_LANG;
         loop {
             // Đọc đồng thời với ghi để hai ống không chờ nhau khi hội thoại dài.
@@ -891,12 +892,19 @@ impl ClaudeCli {
                 Some("assistant") if v["error"] == "authentication_failed" => {
                     self.khoa().tk[giu.chi_so].hong_phien = true;
                 }
+                Some("assistant") if v["error"] == "billing_error" => {
+                    da_loi_goi = true;
+                    self.khoa().tk[giu.chi_so].het_goi = true;
+                }
                 Some("result") => {
                     // Chỉ bỏ qua lỗi khi chính kết quả xác nhận dừng vì trần chữ.
                     dung_vi_dai = ket.dai && v["is_error"] == true && v["stop_reason"] == "max_tokens";
                     if v["is_error"] == true && !dung_vi_dai {
                         let ma = &v["api_error_status"];
-                        self.khoa().tk[giu.chi_so].het_goi = ma.as_u64() == Some(403) || ma.as_str() == Some("403");
+                        let la_403 = ma.as_u64() == Some(403) || ma.as_str() == Some("403");
+                        // Bài thử có sẵn chốt 403 của Claude CLI là gói hết hạn:
+                        // sang tài khoản kế, hết cả thì `chon` nói rõ lý do đó.
+                        self.khoa().tk[giu.chi_so].het_goi = da_loi_goi || la_403;
                         if !da_gui && !ket.dai {
                             return Ok(KetQuaChay::LoiTaiKhoan);
                         }
@@ -1145,11 +1153,11 @@ impl LienKetTaiKhoan for ClaudeCli {
             let Some(ten) = so.remove(&email) else {
                 break 'khoi (None, None);
             };
-            // Ghi hỏng thì vẫn gỡ khỏi vòng dùng và đăng xuất, nhưng báo lỗi cho bên gọi.
-            let loi = if matches!(self.ghi_so(&so), Ok(true)) {
-                None
-            } else {
-                Some("không ghi được sổ tài khoản khi gỡ".to_string())
+            // Ghi hỏng thì vẫn thôi dùng tài khoản này và đăng xuất, nhưng báo
+            // lỗi cho bên gọi; mục trong bộ nhớ bỏ ngay như bài thử có sẵn chốt.
+            let loi = match self.ghi_so(&so) {
+                Ok(true) => None,
+                Ok(false) | Err(_) => Some("không ghi được sổ tài khoản khi gỡ".to_string()),
             };
             tt.so = so;
             if !dang_noi {
@@ -1527,5 +1535,36 @@ impl NhaCungCapChat for ClaudeCli {
                 }
             }))))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn go_ghi_so_hong_van_thoi_dung() {
+        let d = std::env::temp_dir().join(format!("w2a-claude-go-{}-{:032x}", std::process::id(), rand::random::<u128>()));
+        std::fs::create_dir_all(d.join("claude-cli")).expect("tạo");
+        std::fs::write(d.join("claude-cli/tai-khoan.json"), b"hong").expect("ghi sổ hỏng");
+        let ncc = ClaudeCli::khoi_tao(CauHinhClaude {
+            bin: "claude-gia-khong-co".into(), homes: vec![], toi_da_dong_thoi: 1,
+            thu_muc_du_lieu: d.clone(), han_cho_giay: 1,
+        });
+        let ten = "0123456789abcdef0123456789abcdef";
+        {
+            let mut tt = ncc.khoa();
+            tt.so.insert("a@vi-du.test".into(), ten.into());
+            tt.tk.push(TaiKhoan {
+                home: d.join("claude-cli").join(ten).to_string_lossy().into_owned(),
+                email: Some("a@vi-du.test".into()), da_go: false, ban: false,
+                huy_chat: Arc::new(Notify::new()), cua_so: HashMap::new(), nghi_den: 0,
+                vua_loi: false, hong_phien: false, het_goi: false,
+            });
+        }
+        assert!(ncc.go("a@vi-du.test").is_err());
+        assert!(!ncc.khoa().so.contains_key("a@vi-du.test"), "ghi hỏng vẫn bỏ mục khỏi bộ nhớ");
+        assert_eq!(ncc.dung_duoc("a@vi-du.test"), None, "ghi hỏng vẫn thôi dùng tài khoản");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
