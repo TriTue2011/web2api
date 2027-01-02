@@ -807,12 +807,14 @@ pub fn khoi(nghe: &NguoiNghe, bot: Option<&VaiBot>, bang: &Bang, nam_nay: i32) -
             Some((_, mau)) => {
                 // Ô đặt tay khác mẫu thì nét tóm tắt của mẫu đã cũ (vd tông cũ), chỉ giữ tên mẫu;
                 // các ô còn lại vẫn lấy nét riêng từng ô ở dưới.
+                // Chỉ ô đặt tay KHÁC giá trị mẫu đang có mới làm nét tóm tắt cũ đi; mẫu để
+                // trống mà điền thêm ô thì nét tóm tắt vẫn đúng, giữ nguyên.
                 let khac = |a: &Option<String>, b: &Option<String>| {
-                    sach(a).is_some_and(|x| sach(b).is_none_or(|y| x.to_lowercase() != y.to_lowercase()))
+                    sach(a).is_some_and(|x| sach(b).is_some_and(|y| x.to_lowercase() != y.to_lowercase()))
                 };
                 let bi_de = khac(&bot_goc.vung, &mau.bot.vung)
                     || khac(&bot_goc.gioi, &mau.bot.gioi)
-                    || bot_goc.tuoi.is_some_and(|t| mau.bot.tuoi != Some(t))
+                    || mau.bot.tuoi.is_some_and(|t_mau| bot_goc.tuoi.is_some_and(|t| t != t_mau))
                     || khac(&bot_goc.nghe, &mau.bot.nghe)
                     || khac(&bot_goc.tinh_cach, &mau.bot.tinh_cach)
                     || khac(&bot_goc.giong, &mau.bot.giong)
@@ -1008,6 +1010,28 @@ mod tests {
 
     fn bot_nu_30() -> VaiBot {
         VaiBot { gioi: Some("Nữ".to_string()), tuoi: Some(30), ..Default::default() }
+    }
+
+    /// Điền thêm ô mẫu để trống (`tu_viet`) vẫn giữ nét tóm tắt; đổi ô mẫu đang có thì bỏ nét.
+    #[test]
+    fn khoi_giu_net_mau_khi_dien_o_mau_de_trong() {
+        let bang = Bang::mac_dinh();
+        let nghe = NguoiNghe::default();
+        let them = VaiBot {
+            mau: Some("Cô gái Hà Nội gốc".into()),
+            tu_viet: Some("Nói ngắn gọn.".into()),
+            ..Default::default()
+        };
+        let k = khoi(&nghe, Some(&them), &bang, NAM);
+        assert!(k.contains("Hà Nội gốc, làm marketing"), "{k}");
+        let doi = VaiBot {
+            mau: Some("Cô gái Hà Nội gốc".into()),
+            tong: Some("Thân thiện".into()),
+            ..Default::default()
+        };
+        let k = khoi(&nghe, Some(&doi), &bang, NAM);
+        assert!(!k.contains("Hà Nội gốc, làm marketing"), "{k}");
+        assert!(k.contains("- Mẫu vai «Cô gái Hà Nội gốc»."), "{k}");
     }
 
     // a. Xưng hô theo tuổi hai bên, đặt tay thắng, thiếu tuổi ra «em»/«anh/chị».

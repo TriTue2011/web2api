@@ -58,9 +58,12 @@ async fn main() -> anyhow::Result<()> {
     let dia_chi = cau_hinh.dia_chi_nghe();
     let data_dir = cau_hinh.data_dir.clone();
 
-    // Tráo lượt khôi phục đời 2 đang chờ trước khi mở kho; lỗi thì hàm tự
-    // lùi về dữ liệu cũ và ghi lý do, máy chủ vẫn lên.
-    let _ = may_chu::quan_tri::sao_luu::khoi_phuc_v2::ap_dung_khoi_phuc_cho(&data_dir);
+    // Tráo lượt khôi phục đời 2 đang chờ trước khi mở kho. Lùi hết được
+    // thì máy chủ lên với dữ liệu cũ; lùi chưa hết thì dừng, không mở kho.
+    may_chu::quan_tri::sao_luu::khoi_phuc_v2::ap_dung_khoi_phuc_cho(&data_dir)?;
+    if let Ok(loi) = std::fs::read_to_string(data_dir.join("khoi-phuc-loi.json")) {
+        tracing::error!(loi = %loi.trim(), "Khôi phục đời 2 thất bại, đã lùi về dữ liệu cũ");
+    }
     let state = AppState::moi(cau_hinh)?;
     state.kiem_tra_khoi_dong()?;
 

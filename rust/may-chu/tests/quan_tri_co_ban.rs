@@ -870,6 +870,26 @@ async fn khoi_phuc_v2_kiem_ap_dung_cho_khoi_dong_va_xoa_cho() {
     assert_eq!(ma, StatusCode::CONFLICT);
     assert!(!tam.0.join(".khoi-phuc-cho").exists());
 
+    // Gói cắt cụt và sửa một byte: từ chối, không để lại .khoi-phuc-*.
+    let mut goi_hong = goi_dd.clone();
+    let cuoi = goi_hong.len() - 1;
+    goi_hong[cuoi] ^= 1;
+    for goi_xau in [&goi_dd[..goi_dd.len() / 2], goi_hong.as_slice()] {
+        let (ma, _, _) = goi_bytes(
+            &app,
+            yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong_khoi_phuc),
+            goi_khoi_phuc(vec![("che_do", "kiem"), ("mat_khau", MK_SAO_LUU)], goi_xau),
+        )
+        .await;
+        assert_eq!(ma, StatusCode::BAD_REQUEST);
+        assert!(
+            !fs::read_dir(&tam.0).unwrap().flatten().any(|e| {
+                e.file_name().to_string_lossy().starts_with(".khoi-phuc-")
+            }),
+            "không để lại thư mục chờ/tạm"
+        );
+    }
+
     // Kiểm: danh sách mục sẽ thay, không nội dung.
     let (ma, _, j_raw) = goi_bytes(
         &app,
@@ -891,6 +911,7 @@ async fn khoi_phuc_v2_kiem_ap_dung_cho_khoi_dong_va_xoa_cho() {
         .collect();
     assert!(se_ap_dung.contains(&"chi_tieu.json") && se_ap_dung.contains(&"kho.db"));
     assert!(!se_ap_dung.contains(&"bi_mat/khoa_van_tay"));
+    assert!(!se_ap_dung.contains(&"thong_tin.json"), "thong_tin.json không vào danh sách tráo");
 
     // Áp dụng: chỉ sẵn sàng chờ khởi động, dữ liệu đang dùng chưa đổi.
     let (ma, _, j_raw) = goi_bytes(
@@ -911,6 +932,54 @@ async fn khoi_phuc_v2_kiem_ap_dung_cho_khoi_dong_va_xoa_cho() {
     assert_eq!(j["can_khoi_dong_lai"], true);
     assert_eq!(fs::read_to_string(tam.0.join("chi_tieu.json")).unwrap(), "{\"so\":2}");
     assert!(tam.0.join(".khoi-phuc-cho/SAN_SANG.json").is_file());
+
+    // Xem lượt chờ: khách 403, không khoá 401, quản trị 200.
+    let (ma, _, _) = goi_bytes(&app, yc_khach("GET", "/api/khoi-phuc/cho"), Vec::new()).await;
+    assert_eq!(ma, StatusCode::FORBIDDEN);
+    let (ma, _, _) = goi_bytes(&app, yeu_cau("GET", "/api/khoi-phuc/cho"), Vec::new()).await;
+    assert_eq!(ma, StatusCode::UNAUTHORIZED);
+    let (ma, _, j_raw) = goi_bytes(&app, yc_admin("GET", "/api/khoi-phuc/cho"), Vec::new()).await;
+    assert_eq!(ma, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&j_raw).unwrap();
+    assert_eq!(j["cho"], true);
+    assert!(j["tao_luc"].is_string());
+    assert_eq!(j["loi"], Value::Null);
+
+    // Kiểm lại rồi áp dụng sai mật khẩu: lượt chờ hợp lệ cũ còn nguyên.
+    for (che_do, mk, ma_mong) in [
+        ("kiem", MK_SAO_LUU, StatusCode::OK),
+        ("ap_dung", "MatKhauSai-2026-Khac", StatusCode::BAD_REQUEST),
+    ] {
+        let mut truong = vec![("che_do", che_do), ("mat_khau", mk)];
+        if che_do == "ap_dung" {
+            truong.push(("sha256", &sha_goi));
+        }
+        let (ma, _, _) = goi_bytes(
+            &app,
+            yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong_khoi_phuc),
+            goi_khoi_phuc(truong, &goi_dd),
+        )
+        .await;
+        assert_eq!(ma, ma_mong, "{che_do}");
+    }
+    assert!(tam.0.join(".khoi-phuc-cho/SAN_SANG.json").is_file(), "sai mật khẩu không mất lượt chờ cũ");
+    assert!(
+        !fs::read_dir(&tam.0).unwrap().flatten().any(|e| {
+            e.file_name().to_string_lossy().starts_with(".khoi-phuc-moi-")
+        }),
+        "thư mục mới dở phải được dọn"
+    );
+
+    // Mật khẩu không nằm trên ổ ở bất kỳ tệp nào dưới data_dir.
+    fn chua_mat_khau(p: &Path) -> bool {
+        if p.is_dir() {
+            return fs::read_dir(p).unwrap().flatten().any(|e| chua_mat_khau(&e.path()));
+        }
+        fs::read(p).is_ok_and(|raw| {
+            raw.windows(MK_SAO_LUU.len()).any(|w| w == MK_SAO_LUU.as_bytes())
+        })
+    }
+    assert!(!chua_mat_khau(&tam.0), "mật khẩu dạng rõ không được nằm trên ổ");
 
     // Xoá lượt chờ: khách 403, không khoá 401, quản trị 200.
     let (ma, _, _) = goi_bytes(&app, yc_khach("DELETE", "/api/khoi-phuc/cho"), Vec::new()).await;
@@ -951,6 +1020,75 @@ async fn khoi_phuc_v2_kiem_ap_dung_cho_khoi_dong_va_xoa_cho() {
         .query_row("SELECT v FROM t", [], |h| h.get(0))
         .unwrap();
     assert_eq!(v, "cu");
+    assert!(!tam.0.join("thong_tin.json").exists());
+    let (ma, _, j_raw) = goi_bytes(&app, yc_admin("GET", "/api/khoi-phuc/cho"), Vec::new()).await;
+    assert_eq!(ma, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&j_raw).unwrap();
+    assert_eq!(j["cho"], false);
+    assert_eq!(j["tao_luc"], Value::Null);
+}
+
+#[tokio::test]
+async fn khoi_phuc_v2_ap_dung_can_xac_minh_lai_va_phien_nguoi_da_xoa_bi_tu_choi() {
+    let tam = ThuMucTam::tao();
+    ghi_khoa_khach(&tam.0);
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let (ma, dau_tl, j_tl) = goi_json(
+        &app,
+        yeu_cau("POST", "/api/thiet-lap"),
+        json!({"ma_thiet_lap": KHOA_QT_GIA, "ten_dang_nhap": "admin-mau", "mat_khau": MK_ADMIN}),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    let cookie = dau_tl[header::SET_COOKIE].to_str().unwrap().split(';').next().unwrap().to_owned();
+    let csrf = j_tl["csrf"].as_str().unwrap().to_owned();
+
+    let (ma, _, goi_dd) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/sao-luu").header(header::CONTENT_TYPE, "application/json"),
+        json!({"mat_khau": MK_SAO_LUU, "day_du": true}).to_string().into_bytes(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    let boundary = "w2a-test-boundary-v2-stepup";
+    let duong = format!("multipart/form-data; boundary={boundary}");
+    let sha_goi = sha256_hex(&goi_dd);
+    let (ma, _, _) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong),
+        tao_multipart_body(boundary, &[("che_do", "kiem"), ("mat_khau", MK_SAO_LUU)], Some(("tep", "backup.w2a", &goi_dd))),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+
+    // Phiên web chưa xác minh lại: áp dụng đời 2 bị từ chối 403.
+    let (ma, _, err_raw) = goi_bytes(
+        &app,
+        yeu_cau("POST", "/api/khoi-phuc")
+            .header(header::COOKIE, &cookie)
+            .header("x-csrf-token", &csrf)
+            .header(header::CONTENT_TYPE, &duong),
+        tao_multipart_body(
+            boundary,
+            &[("che_do", "ap_dung"), ("mat_khau", MK_SAO_LUU), ("sha256", &sha_goi)],
+            Some(("tep", "backup.w2a", &goi_dd)),
+        ),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::FORBIDDEN);
+    let err: Value = serde_json::from_slice(&err_raw).unwrap();
+    assert_eq!(err["error"]["code"], "step_up_required");
+    assert!(!tam.0.join(".khoi-phuc-cho").exists());
+
+    // Người dùng không còn trong nguoi_dung.json mới: phiên cũ bị từ chối.
+    fs::write(tam.0.join("nguoi_dung.json"), "{\"nguoi\":[]}").unwrap();
+    let (ma, _, _) = goi_bytes(
+        &app,
+        yeu_cau("GET", "/api/khoi-phuc/cho").header(header::COOKIE, &cookie),
+        Vec::new(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::UNAUTHORIZED);
 }
 #[tokio::test]
 async fn sao_luu_khong_mat_khau_khong_co_du_lieu_rieng_va_chan_khach() {

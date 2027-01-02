@@ -577,7 +577,11 @@ pub(super) fn gia_tri_muc(muc: &Map<String, Value>) -> (Option<String>, bool) {
 pub(super) fn ta_trang_thai(v: &Value, dai: usize) -> String {
     let Some(gt) = v.get("gia_tri") else { return mot_dong(v, dai) };
     let mut s = mot_dong(gt, dai);
-    if let Some(dv) = v.get("don_vi").and_then(Value::as_str) {
+    // Không có giá trị thì nói rõ kèm lý do module ghi: để trống thì AI đoán bừa (đo 03/01: cửa chưa có số liệu, AI đáp «đang mở»).
+    if s.is_empty() {
+        let ly_do = v.get("loi").map(|l| mot_dong(l, dai)).unwrap_or_default();
+        s = format!("không biết, chưa có trạng thái. {ly_do}").trim_end().to_string();
+    } else if let Some(dv) = v.get("don_vi").and_then(Value::as_str) {
         s = format!("{s} {}", mot_dong(&Value::from(dv), 20));
     }
     if v.get("mat_ket_noi") == Some(&Value::Bool(true)) {
@@ -681,6 +685,9 @@ mod tests {
         assert_eq!(tt(json!({"gia_tri": "23.5", "don_vi": "°C", "luc": "2026-01-01T00:00:00Z", "hop_le": true, "mat_ket_noi": false})), "23.5 °C");
         assert_eq!(tt(json!({"gia_tri": "unavailable", "don_vi": null, "luc": "x", "hop_le": false, "mat_ket_noi": true})), "unavailable (mất kết nối)");
         assert_eq!(tt(json!("on")), "on");
+        assert_eq!(tt(json!({"gia_tri": null, "don_vi": "°C", "loi": "Chưa nhận được số liệu.", "hop_le": false})), "không biết, chưa có trạng thái. Chưa nhận được số liệu.");
+        assert_eq!(tt(json!({"gia_tri": ""})), "không biết, chưa có trạng thái.");
+        assert_eq!(tt(json!({"gia_tri": null, "mat_ket_noi": true})), "không biết, chưa có trạng thái. (mất kết nối)");
     }
 
     /// «xoá 1» khi điều nhớ số 1 và nhắc số 1 cùng có: mã của danh sách kia hay số trần đều không xoá gì.

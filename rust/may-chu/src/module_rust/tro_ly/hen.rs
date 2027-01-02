@@ -391,7 +391,7 @@ pub(super) fn dong_hen(dau: &str, h: &Hen, qua_het: bool, bay_gio: i64, am: bool
     format!("⏰ {khi}: {}\n↳ {moc}", h.noi_dung)
 }
 
-fn hoa_dau(s: &str) -> String {
+pub(super) fn hoa_dau(s: &str) -> String {
     let mut k = s.chars();
     k.next().map_or_else(String::new, |c| c.to_uppercase().collect::<String>() + k.as_str())
 }

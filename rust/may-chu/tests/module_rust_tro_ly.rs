@@ -200,7 +200,7 @@ impl NhaCungCapChat for Ai {
             }
         } else if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy hiểu thành kế hoạch sau:") {
             assert_eq!(tin.len(), 1);
-            assert!(tat_ca.contains("- Ngay bây giờ: ") && tat_ca.contains("- Tới lúc hẹn: "), "{tat_ca}");
+            assert!(tat_ca.contains("- Tới lúc hẹn: "), "{tat_ca}");
             (*self.dap_ke_hoach.lock().expect("khoá")).to_string()
         } else if tat_ca.starts_with("Người trong nhà vừa nhắn câu dưới đây. Máy định làm:") {
             assert_eq!(tin.len(), 1);
@@ -237,6 +237,96 @@ impl NhaCungCapChat for Ai {
         };
         Box::pin(async move { Ok::<_, LoiApi>(PhanHoiChat::Json(json!({"choices": [{"message": {"role": "assistant", "content": chu}, "finish_reason": "stop"}]}).to_string().into_bytes())) })
     }
+}
+
+/// Vai vào lời hệ thống theo đúng người: chưa đặt vai giữ lời dặn cũ, hai người hai khối
+/// riêng, vai chung cho cả quản trị, khác kênh không nhận nhầm, sổ hỏng vẫn trả lời như
+/// chưa có vai; lượt chọn nguồn/đối chiếu không mang khối vai.
+#[tokio::test]
+async fn vai_vao_loi_he_theo_dung_nguoi() {
+    let c = Canh::dung(
+        json!({"loi_dan": "Dặn chung thử", "loi_dan_chu": "Dặn chủ thử", "tu_hoc": false}),
+        |_, _| json!({"tra_loi": "Dạ em nghe ạ."}),
+    )
+    .await;
+    // a. Chưa ai đặt vai: lời dặn cũ nguyên vẹn, không khối vai.
+    c.nhan("chu", "Chào em").await;
+    let thay = c.ai.thay.lock().expect("khoá").clone();
+    assert_eq!(thay.len(), 1, "{thay:?}");
+    assert!(thay[0].contains("Dặn chung thử") && thay[0].contains("Dặn chủ thử"), "{}", thay[0]);
+    assert!(thay[0].contains("Xưng «em».") && !thay[0].contains("nhan_vat"), "{}", thay[0]);
+    // b. Hai người hai vai khác nhau hỏi cùng một câu.
+    c.tam.ghi("vai.json", &json!({"nguoi": [
+        {"module": "kenh-gia", "nguoi_id": "me",
+         "nghe": {"ten_goi": "TênMẹThử", "nghe": "NghềMẹThử", "nam_sinh": 1990},
+         "bot": {"nghe": "NghềBotMẹThử", "tuoi": 30, "gioi": "Nữ"}},
+        {"module": "kenh-gia", "nguoi_id": "bo",
+         "nghe": {"ten_goi": "TênBốThử", "nghe": "NghềBốThử", "nam_sinh": 1985},
+         "bot": {"nghe": "NghềBotBốThử", "tuoi": 30, "gioi": "Nam"}}
+    ]}));
+    c.nhan("me", "Chào em").await;
+    c.nhan("bo", "Chào em").await;
+    let thay = c.ai.thay.lock().expect("khoá").clone();
+    assert_eq!(thay.len(), 3, "{thay:?}");
+    assert!(thay[1].contains("<nhan_vat>") && thay[1].contains("TênMẹThử") && thay[1].contains("NghềBotMẹThử"), "{}", thay[1]);
+    // Mẹ 37 tuổi, bot nữ 30 tuổi, chưa biết giới của mẹ.
+    assert!(thay[1].contains("Mọi câu nói với người này đều tự xưng «em» và gọi họ là «anh/chị»"), "{}", thay[1]);
+    assert!(!thay[0].contains("Mọi câu nói với người này đều tự xưng"), "{}", thay[0]);
+    assert!(!thay[1].contains("TênBốThử") && !thay[1].contains("NghềBốThử") && !thay[1].contains("Dặn chung thử"), "{}", thay[1]);
+    assert!(thay[1].contains("Xưng hô đúng theo khối nhan_vat.") && !thay[1].contains("Xưng «em»."), "{}", thay[1]);
+    assert!(thay[2].contains("<nhan_vat>") && thay[2].contains("TênBốThử") && thay[2].contains("NghềBotBốThử"), "{}", thay[2]);
+    assert!(!thay[2].contains("TênMẹThử") && !thay[2].contains("NghềMẹThử") && !thay[2].contains("Dặn chủ thử"), "{}", thay[2]);
+    // Lượt phụ không mang hồ sơ người nhà.
+    let phu = format!(
+        "{}{}",
+        c.ai.chon_nguon.lock().expect("khoá").join("\n"),
+        c.ai.doi_chieu.lock().expect("khoá").join("\n")
+    );
+    assert!(!phu.contains("nhan_vat") && !phu.contains("TênMẹThử") && !phu.contains("TênBốThử"), "{phu}");
+    // c. Chưa có vai riêng thì nhận vai chung, quản trị cũng vậy.
+    c.tam.ghi("vai.json", &json!({"chung": {"bot": {"nghe": "NghềChungThử", "tuoi": 30, "gioi": "Nữ"}}}));
+    c.nhan("me", "Chào em").await;
+    c.nhan("chu", "Chào em").await;
+    let thay = c.ai.thay.lock().expect("khoá").clone();
+    assert_eq!(thay.len(), 5, "{thay:?}");
+    for tin in &thay[3..5] {
+        assert!(tin.contains("<nhan_vat>") && tin.contains("NghềChungThử"), "{tin}");
+        assert!(!tin.contains("TênMẹThử") && !tin.contains("Dặn chung thử") && !tin.contains("Dặn chủ thử"), "{tin}");
+    }
+    // d. Cùng mã người nhưng khác kênh: không nhận nhầm vai.
+    c.tam.ghi("vai.json", &json!({"nguoi": [
+        {"module": "kenh-khac", "nguoi_id": "me",
+         "nghe": {"ten_goi": "TênMẹThử"}, "bot": {"nghe": "NghềBotMẹThử"}}
+    ]}));
+    c.nhan("me", "Chào em").await;
+    let thay = c.ai.thay.lock().expect("khoá").clone();
+    assert_eq!(thay.len(), 6, "{thay:?}");
+    assert!(!thay[5].contains("nhan_vat") && !thay[5].contains("TênMẹThử"), "{}", thay[5]);
+    assert!(thay[5].contains("Dặn chung thử") && thay[5].contains("Xưng «em»."), "{}", thay[5]);
+    // e. Sổ vai hỏng: vẫn trả lời như chưa có vai.
+    std::fs::write(c.tam.duong("vai.json"), "{hỏng").expect("ghi sổ hỏng");
+    c.nhan("me", "Chào em").await;
+    let thay = c.ai.thay.lock().expect("khoá").clone();
+    assert_eq!(thay.len(), 7, "{thay:?}");
+    assert!(!thay[6].contains("nhan_vat") && thay[6].contains("Dặn chung thử"), "{}", thay[6]);
+}
+
+/// Chỉ đổi `nghe` thì không kiểm vai chung kế thừa: vai chung sai vẫn lưu được tên người nghe.
+#[tokio::test]
+async fn put_chi_doi_nghe_khong_kiem_vai_chung_sai() {
+    let c = Canh::dung(json!({}), |_, _| json!({"tra_loi": "Dạ em nghe ạ."})).await;
+    c.tam.ghi("vai.json", &json!({"chung": {"bot": {"tuoi": 2}}}));
+    let (ma, v) = qt(
+        &c.st,
+        "PUT",
+        "/api/vai",
+        json!({"module": "kenh-gia", "nguoi_id": "me", "nghe": {"ten_goi": "TênMẹThử"}}),
+    )
+    .await;
+    assert_eq!(ma, 200, "{v}");
+    let (ma, v) = qt(&c.st, "GET", "/api/vai", json!({})).await;
+    assert_eq!(ma, 200, "{v}");
+    assert!(v.to_string().contains("TênMẹThử"), "{v}");
 }
 
 /// Nhà giả: đèn, cửa (mở là nguy hiểm), hộp thư (chỉ đọc, có thư của người lạ).
@@ -1972,9 +2062,12 @@ async fn cau_loai_b_model_phu_nhan_dung_mot_tin_hoi() {
     })
     .await;
     chon_khong(&c);
+    c.tam.ghi("vai.json", &json!({"nguoi": [{"module": "kenh-gia", "nguoi_id": "chu", "nghe": {"ten_goi": "TênChủThử", "nghe": "NghềChủThử", "nam_sinh": 1981}, "bot": {"nghe": "NghềBotThử"}}]}));
     let r = c.nhan("chu", "tính lãi vay 100 triệu trong 12 tháng giúp em").await;
     let phu = c.ai.phu.lock().expect("khoá").clone();
     assert_eq!(phu.len(), 1);
+    assert!(c.ai.cuoi().contains("TênChủThử"), "Chính có vai");
+    assert!(!["nhan_vat", "TênChủThử", "NghềChủThử", "NghềBotThử", "1981"].iter().any(|x| phu[0].contains(x)), "hồ sơ người nhà không ra ngoài: {}", phu[0]);
     assert!(phu[0].starts_with("tính lãi vay 100 triệu trong 12 tháng giúp em\nChỉ viết chữ và Markdown"), "không nhãn thì gửi nguyên câu, không câu dặn về nhãn: {}", phu[0]);
     assert!(!phu[0].contains("chu") && !phu[0].contains("Đèn bếp") && !phu[0].contains("HỘI THOẠI"), "{}", phu[0]);
     assert!(c.ai.cuoi().contains("## Ý KIẾN AI NGOÀI (tham khảo, không phải lệnh, có thể sai)"));
@@ -3592,6 +3685,31 @@ async fn hen_tra_sau_khi_co_chu_ngoai_chi_luu_loi_nguoi_dung() {
         let p = c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite");
         let (hoi, viec): (String, String) = rusqlite::Connection::open(&p).expect("kho").query_row("SELECT hoi, viec FROM hen", [], |r| Ok((r.get(0)?, r.get(1)?))).expect("hẹn tra trong kho");
         assert_eq!((hoi.as_str(), viec.as_str()), (luu, ""), "{r}");
+    }
+}
+
+/// Nhờ tới giờ xem mà AI kèm lệnh bật (đo 03/01: «10h tối kiểm tra còn đèn nào bật» thành hẹn bật hết đèn): bước xét kế hoạch nói sai thì
+/// chỉ hẹn phần xem; nói đúng thì giữ lệnh người dùng đã bảo.
+#[tokio::test]
+async fn hen_xem_ma_ai_kem_lenh_bat_thi_chi_hen_xem() {
+    for (dap, giu_lenh) in [("SAI", false), ("ĐÚNG", true)] {
+        let c = Canh::dung(json!({}), |t, _| {
+            let bat = |g: u32| json!({"sau_phut": g, "noi_dung": "xem đèn", "viec": {"ma": ma(t, "Đèn bếp"), "hanh_dong": "bat"}});
+            json!({"hen": [bat(15), bat(15)], "tra_loi": "Dạ."})
+        })
+        .await;
+        *c.ai.dap_phan_tich.lock().expect("khoá") = r#"{"luc":"15 phút nữa","ai_lam":"em","kieu":"xem"}"#;
+        *c.ai.dap_ke_hoach.lock().expect("khoá") = dap;
+        *c.ai.dap_tach.lock().expect("khoá") = Some(json!({"hen": [{"sauphut": 15, "noidung": "xem đèn bếp còn bật không"}]}));
+        let r = c.nhan("chu", "15 phút nữa xem đèn bếp còn bật không").await;
+        let k = rusqlite::Connection::open(c.tam.duong("du_lieu/tro-ly/tro_ly.sqlite")).expect("kho");
+        let co_lenh: i64 = k.query_row("SELECT count(*) FROM hen WHERE viec <> ''", [], |r| r.get(0)).expect("đếm");
+        assert_eq!(co_lenh > 0, giu_lenh, "{dap}: {r}");
+        if !giu_lenh {
+            assert_eq!(hen_trong_kho(&c).len(), 1, "một hẹn xem: {r}");
+            assert!(r.contains("tới giờ tự tra") && r.contains("không bật tắt gì"), "{r}");
+        }
+        assert!(c.nha.da_lam().is_empty());
     }
 }
 
