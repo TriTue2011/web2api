@@ -687,6 +687,23 @@ async fn sao_luu_step_up_ma_hoa_va_khoi_phuc_kiem_ap_dung() {
     assert_eq!(ma, StatusCode::OK);
     assert!(goi_mh.starts_with(b"W2ABACKUP\x01\x01"));
 
+    // Bản đầy đủ phải nêu rõ và phải có mật khẩu.
+    let (ma, _, loi) = goi_json(&app, yc_admin("POST", "/api/sao-luu"), json!({"day_du": true})).await;
+    assert_eq!((ma, loi["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("can_mat_khau")));
+    let (ma, dau, goi_dd) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/sao-luu").header(header::CONTENT_TYPE, "application/json"),
+        json!({"mat_khau": MK_SAO_LUU, "day_du": true}).to_string().into_bytes(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert!(goi_dd.starts_with(b"W2ABACKUP\x02\x01"));
+    assert_eq!(dau[header::CONTENT_LENGTH], goi_dd.len().to_string().as_str());
+    assert!(
+        !fs::read_dir(&tam.0).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".sao-luu-tam-")),
+        "thư mục tạm phải được dọn khi gửi xong"
+    );
+
     // Sai Content-Type -> 415.
     let (ma, _, err_415) = goi_json(&app, yc_admin("POST", "/api/khoi-phuc"), json!({})).await;
     assert_eq!(ma, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -780,6 +797,47 @@ async fn sao_luu_step_up_ma_hoa_va_khoi_phuc_kiem_ap_dung() {
 
     let dc_sau: Value = serde_json::from_slice(&fs::read(tam.0.join("dia_chi.json")).unwrap()).unwrap();
     assert_eq!(dc_sau["url"], "https://backup.example.com");
+}
+
+#[tokio::test]
+async fn sao_luu_khong_mat_khau_khong_co_du_lieu_rieng_va_chan_khach() {
+    let tam = ThuMucTam::tao();
+    ghi_khoa_khach(&tam.0);
+    fs::write(
+        tam.0.join("nguoi_dung.json"),
+        "{\"dau_rieng\":\"khong-duoc-lo\"}",
+    )
+    .unwrap();
+    fs::write(tam.0.join("vai.json"), "{\"vai\":{}}").unwrap();
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+
+    // Không mật khẩu: đời 1, không dữ liệu riêng nào.
+    let (ma, _, goi) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/sao-luu").header(header::CONTENT_TYPE, "application/json"),
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert!(goi.starts_with(b"W2ABACKUP\x01\x00"));
+    let chu = String::from_utf8_lossy(&goi);
+    assert!(!chu.contains("khong-duoc-lo") && !chu.contains("nguoi_dung.json"));
+
+    // Không khoá: 401. Khoá khách: 403.
+    let (ma, _, _) = goi_bytes(
+        &app,
+        yeu_cau("POST", "/api/sao-luu").header(header::CONTENT_TYPE, "application/json"),
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::UNAUTHORIZED);
+    let (ma, _, _) = goi_bytes(
+        &app,
+        yc_khach("POST", "/api/sao-luu").header(header::CONTENT_TYPE, "application/json"),
+        b"{}".to_vec(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

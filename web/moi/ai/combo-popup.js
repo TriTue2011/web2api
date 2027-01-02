@@ -41,7 +41,9 @@ function tenVai(ma, huongDan) {
 
 // Chỉ dùng danh sách model được API trả về.
 // Gợi ý không được coi là danh sách đầy đủ của từng hãng.
-function chonModel({ doi, hienTai, layDanhBa, goiY, layCombos, chon }) {
+function chonModel({
+  doi, hienTai, layDanhBa, goiY, layCombos, chon, cam = new Set(),
+}) {
   const maModel = oNhap(hienTai || '', {
     'aria-label': 'Mã model',
     autocapitalize: 'none',
@@ -65,6 +67,10 @@ function chonModel({ doi, hienTai, layDanhBa, goiY, layCombos, chon }) {
     const gt = String(model || '').trim();
     if (!modelHopLe(gt)) {
       loiNhap(maModel, 'Mã model chưa đúng. Hãy kiểm tra tiền tố và tên.');
+      return;
+    }
+    if (cam.has(gt)) {
+      loiNhap(maModel, 'Model này đã ở nhóm kia. Một model chỉ ở một nhóm.');
       return;
     }
     chon(gt);
@@ -106,10 +112,12 @@ function chonModel({ doi, hienTai, layDanhBa, goiY, layCombos, chon }) {
       const dong = hangMuc({
         ten: m.id,
         phu,
-        phai: m.id === hienTai ? 'Đang chọn' : 'Chọn',
+        phai: cam.has(m.id)
+          ? 'Đã ở nhóm kia'
+          : m.id === hienTai ? 'Đang chọn' : 'Chọn',
         bam: () => nhan(m.id),
       });
-      if (m.bat === false) dong.disabled = true;
+      if (m.bat === false || cam.has(m.id)) dong.disabled = true;
       return dong;
     },
   });
@@ -162,6 +170,10 @@ function chonModel({ doi, hienTai, layDanhBa, goiY, layCombos, chon }) {
           ten: ba.ten(b.model),
           viec: c.kha_nang || [],
         });
+      }
+      for (const b of c.phu || []) {
+        const id = typeof b === 'string' ? b : b.model;
+        daLuu.push({ id, ten: ba.ten(id), viec: c.kha_nang || [] });
       }
       if (c.nhom) {
         for (const v of cacVai) {
@@ -358,6 +370,11 @@ export function moCombo({
   };
 
   let coNhom = !!ban.nhom;
+  // Nhóm Phụ cùng khuôn bước với nhóm Chính; rỗng là Bình đẳng.
+  ban.phu = (Array.isArray(ban.phu) ? ban.phu : [])
+    .map((b) => (typeof b === 'string' ? { model: b, bat: true } : b));
+  let chinhPhu = ban.phu.length > 0;
+  let nhomHienTai = 'chinh';
   let vaiHienTai = 'viet';
   let huongDan = null;
   let goiY = [];
@@ -396,6 +413,10 @@ export function moCombo({
   const bao = h('div', { class: 'chu-loi', role: 'alert', hidden: true });
   const tenDanhSach = h('h3', {});
   const vungNhom = h('div', { class: 'ai-cb-nhom' });
+  const vungKieu = h('div', { class: 'ai-cb-kieu' });
+  const giaiThichCP = h('div', { class: 'chu-phu', hidden: true },
+    'Chính trả lời. Gặp câu khó thì Chính hỏi thêm nhóm Phụ.');
+  const vungNhomCP = h('div', { class: 'ai-cb-chon-nhom-cp' });
   const vungTrangThai = h('div', { class: 'ai-cb-trang-thai' });
   // Nguyên nhân gốc: lớp chi-doc-man-hinh thu phần tử còn 1px và cắt chữ,
   // còn quy tắc ghi đè trong kieu-2.css viết ".ai-p2 .ai-cb-sua" (hai phần tử
@@ -426,6 +447,11 @@ export function moCombo({
     gt: coNhom,
     async doi(bat) {
       if (dangGhi) throw new DOMException('', 'AbortError');
+      if (bat && chinhPhu) {
+        thongBaoLoi('Combo Chính phụ không dùng nhóm viết mã. '
+          + 'Hãy đổi về Bình đẳng trước.');
+        throw new DOMException('', 'AbortError');
+      }
       if (!bat && coNhom && (ban.nhom
         || nhom.ke_hoach?.length || nhom.kiem?.length || nhom.soat?.length
         || Object.values(nhom.ky_nang || {}).some((ds) => ds.length))) {
@@ -458,6 +484,9 @@ export function moCombo({
     vungGoiY,
     oNhom,
     vungNhom,
+    vungKieu,
+    giaiThichCP,
+    vungNhomCP,
     vungTaiVai,
     chonVai,
     h('div', { class: 'hang ai-p2-dau' }, tenDanhSach, vungVong),
@@ -485,6 +514,11 @@ export function moCombo({
   conHop.hop.phanTu.classList.add('ai-cb-hop');
 
   function dsHienTai() {
+    // Cùng một thành phần danh sách cho cả Chính lẫn Phụ.
+    if (chinhPhu && !coNhom && nhomHienTai === 'phu') {
+      ban.phu ||= [];
+      return ban.phu;
+    }
     if (vaiHienTai === 'viet') return ban.buoc;
     nhom[vaiHienTai] ||= [];
     return nhom[vaiHienTai];
@@ -513,9 +547,13 @@ export function moCombo({
     const vai = huongDan?.vi_tri?.find((v) => v.ma === vaiHienTai);
     baoTrong.textContent = coNhom && vai?.bo_trong
       ? vai.bo_trong
-      : vaiHienTai === 'viet'
-        ? 'Thêm AI đầu tiên để bắt đầu.'
-        : 'Đang bỏ trống vai này.';
+      : chinhPhu && !coNhom
+        ? nhomHienTai === 'phu'
+          ? 'Thêm AI đầu tiên cho nhóm Phụ.'
+          : 'Thêm AI đầu tiên cho nhóm Chính.'
+        : vaiHienTai === 'viet'
+          ? 'Thêm AI đầu tiên để bắt đầu.'
+          : 'Đang bỏ trống vai này.';
     for (const [i, dong] of [...vungBuoc.children].entries()) {
       dong.querySelector('.ai-cb-thu-tu').textContent = String(i + 1);
       const len = dong.querySelector('[data-bam="len"]');
@@ -555,14 +593,23 @@ export function moCombo({
     const i = dong ? viTri(dong) : -1;
     if (dong && i < 0) return;
 
+    const nhomKhac = chinhPhu && !coNhom
+      ? (nhomHienTai === 'phu' ? ban.buoc : ban.phu || [])
+      : [];
+    const cam = new Set(nhomKhac.map(maModel));
     chonModel({
       doi: conHop,
       hienTai: i < 0 ? '' : maModel(ds[i]),
       layDanhBa,
       goiY,
       layCombos,
+      cam,
       chon(model) {
         if (!conHop.con() || vai !== vaiHienTai || dangGhi) return;
+        if (cam.has(model)) {
+          thongBaoLoi('Một model không được ở cả nhóm Chính và nhóm Phụ.');
+          return;
+        }
         if (i >= 0) {
           if (vai === 'viet') ds[i].model = model;
           else ds[i] = model;
@@ -705,7 +752,9 @@ export function moCombo({
     const vai = huongDan?.vi_tri?.find((v) => v.ma === vaiHienTai);
     tenDanhSach.textContent = coNhom
       ? tenVai(vaiHienTai, huongDan)
-      : 'Thứ tự AI';
+      : chinhPhu
+        ? nhomHienTai === 'phu' ? 'Phụ' : 'Chính'
+        : 'Thứ tự AI';
 
     ghiChuVai.replaceChildren();
     ghiChuVai.hidden = !coNhom || !vai;
@@ -749,7 +798,93 @@ export function moCombo({
     hienBuoc();
   }
 
+  function doiKieu(ma) {
+    if (dangGhi || coNhom) return;
+    const moiCP = ma === 'chinh_phu';
+    if (moiCP === chinhPhu) return;
+    chinhPhu = moiCP;
+    if (chinhPhu) ban.phu ||= [];
+    nhomHienTai = 'chinh';
+    thongBaoLoi('');
+    hienKieu();
+    hienBuoc();
+  }
+
+  function doiNhomCP(ma) {
+    if (dangGhi || !['chinh', 'phu'].includes(ma)) return;
+    nhomHienTai = ma;
+    hienKieu();
+    hienBuoc();
+  }
+
+  // Lựa chọn kiểu và hai nhãn Chính/Phụ dùng lại thẻ ngắn/ô xổ của vai,
+  // nên khổ hẹp vẫn theo cách xếp sẵn có, không thêm màu hay bề rộng cứng.
+  function hienKieu() {
+    vungKieu.hidden = coNhom;
+    giaiThichCP.hidden = coNhom || !chinhPhu;
+    vungNhomCP.hidden = coNhom || !chinhPhu;
+    vungKieu.replaceChildren();
+    vungNhomCP.replaceChildren();
+    if (coNhom) return;
+
+    const mucKieu = [
+      { ma: 'binh_dang', ten: 'Bình đẳng' },
+      { ma: 'chinh_phu', ten: 'Chính phụ' },
+    ];
+    const hangKieu = h('div', {
+      class: 'hang-ngan',
+      role: 'tablist',
+      'aria-label': 'Kiểu combo',
+    });
+    for (const v of mucKieu) {
+      hangKieu.append(h('button', {
+        type: 'button',
+        class: 'the-ngan',
+        role: 'tab',
+        'data-kieu': v.ma,
+        'aria-selected': String((v.ma === 'chinh_phu') === chinhPhu),
+        onclick: () => doiKieu(v.ma),
+      }, v.ten));
+    }
+    vungKieu.append(hangKieu, chonXo({
+      muc: mucKieu,
+      gt: chinhPhu ? 'chinh_phu' : 'binh_dang',
+      nhan: 'Kiểu combo',
+      thuocTinh: { 'data-chon-ngan': '' },
+      doi: doiKieu,
+    }));
+    if (!chinhPhu) return;
+
+    const mucNhom = [
+      { ma: 'chinh', ten: 'Chính' },
+      { ma: 'phu', ten: 'Phụ' },
+    ];
+    const hangNhom = h('div', {
+      class: 'hang-ngan',
+      role: 'tablist',
+      'aria-label': 'Nhóm model',
+    });
+    for (const v of mucNhom) {
+      hangNhom.append(h('button', {
+        type: 'button',
+        class: 'the-ngan',
+        role: 'tab',
+        'data-nhom-cp': v.ma,
+        'aria-selected': String(v.ma === nhomHienTai),
+        onclick: () => doiNhomCP(v.ma),
+      }, v.ten));
+    }
+    vungNhomCP.append(hangNhom, chonXo({
+      muc: mucNhom,
+      gt: nhomHienTai,
+      nhan: 'Nhóm model',
+      thuocTinh: { 'data-chon-ngan': '' },
+      doi: doiNhomCP,
+    }));
+  }
+
   function hienNhom() {
+    hienKieu();
     vungNhom.hidden = !coNhom;
     chonVai.hidden = !coNhom;
     vungVong.hidden = !coNhom;
@@ -829,7 +964,12 @@ export function moCombo({
         if (dangGhi) return;
         const ds = dsHienTai();
         const daCo = new Set(ds.map(maModel));
-        const conLai = goiY.filter((m) => !daCo.has(m.model));
+        const nhomKhac = chinhPhu && !coNhom
+          ? new Set((nhomHienTai === 'phu' ? ban.buoc : ban.phu || [])
+            .map(maModel))
+          : new Set();
+        const conLai = goiY.filter((m) => !daCo.has(m.model)
+          && !nhomKhac.has(m.model));
         const them = conLai.slice(0, Math.max(0, 20 - ds.length));
 
         if (!them.length) {
@@ -998,6 +1138,32 @@ export function moCombo({
       thongBaoLoi('Có mã model chưa hợp lệ. Hãy đổi model đó.');
       return null;
     }
+    if (chinhPhu) {
+      const sangPhu = () => {
+        if (!coNhom) {
+          nhomHienTai = 'phu';
+          hienKieu();
+          hienBuoc();
+        }
+      };
+      if (!ban.phu?.length || ban.phu.length > 20) {
+        sangPhu();
+        thongBaoLoi('Nhóm Phụ cần có từ 1 đến 20 bước AI.');
+        themAI.focus();
+        return null;
+      }
+      if (ban.phu.some((b) => !modelHopLe(maModel(b)))) {
+        sangPhu();
+        thongBaoLoi('Có mã model chưa hợp lệ ở nhóm Phụ. Hãy đổi model đó.');
+        return null;
+      }
+      const chinh = new Set(ban.buoc.map(maModel));
+      if (ban.phu.some((b) => chinh.has(maModel(b)))) {
+        sangPhu();
+        thongBaoLoi('Một model không được ở cả nhóm Chính và nhóm Phụ.');
+        return null;
+      }
+    }
     if (coNhom) {
       for (const v of cacVai) {
         if (v.ma === 'viet') continue;
@@ -1023,6 +1189,10 @@ export function moCombo({
     } else {
       delete gui.nhom;
     }
+    // Bình đẳng không gửi phu; Chính phụ gửi đủ nhóm Phụ.
+    // Lưu hỏng vẫn theo đường cũ: hiện câu báo máy chủ, popup giữ nguyên nhập.
+    if (chinhPhu) gui.phu = structuredClone(ban.phu);
+    else delete gui.phu;
     return gui;
   }
 

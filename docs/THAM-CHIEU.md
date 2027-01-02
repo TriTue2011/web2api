@@ -5172,6 +5172,7 @@ Web2api cung cấp API xuất và nhập toàn bộ cấu hình hệ thống tro
    - Thân JSON: `{"mat_khau": "<≥ 12 ký tự> | null", "kem_phien": false}` — `kem_phien` chỉ nhận `true`/`false` thật (chuỗi `"false"` → `400`).
    - Định dạng: tar KHÔNG nén chứa `manifest.json` (phiên bản, ngày tạo, danh sách tệp kèm sha256 và kích thước, danh sách module git id + sha_commit) rồi các tệp.
    - Có `mat_khau`: toàn bộ tệp tar được mã hoá bằng AES-256-GCM với khoá dẫn xuất từ mật khẩu bằng scrypt (N=2^15, r=8, p=1; muối 16 byte, nonce 12 byte, tham số scrypt ở đầu tệp, AEAD dùng đầu tệp làm Associated Data).
+   - `"day_du": true` (máy chủ Rust, bắt buộc kèm `mat_khau`, thiếu thì `400 can_mat_khau`): gói đời 2 chứa MỌI kho dữ liệu, gồm tài khoản người dùng, quyền, vai, thiết bị và sổ chi tiêu; không chứa phiên web, nhật ký, tệp sinh ra, mã module. Mục nào không vào thì ghi lý do ở `bo_qua` trong `thong_tin.json`. Tổng ≤ 512 MiB. Gói này CHƯA khôi phục được qua `POST /api/khoi-phuc`. Các giới hạn 1 MiB, 2 MiB, 256 tệp bên dưới chỉ áp cho gói thường.
    - Không có `mat_khau`: bản sao lưu KHÔNG chứa thư mục `bi_mat/` lẫn phiên tài khoản (manifest nêu rõ «đã bỏ bí mật vì không có mật khẩu»).
    - Phiên tài khoản (`bi_mat/phien/`): mặc định tắt; chỉ đưa vào khi quản trị đặt rõ `kem_phien=true` và có mật khẩu.
    - Giới hạn (CÙNG trần với khôi phục — ứng dụng không tạo bản mà chính nó sẽ từ chối): mỗi tệp ≤ 1 MiB, tổng ≤ 2 MiB, ≤ 256 tệp; vượt → `400 sao_luu_qua_lon`.
@@ -5418,6 +5419,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/kenh-vao/nguoi` | Có | Danh sách người trong sổ phân quyền kênh vào |
 | `PUT /api/kenh-vao/nguoi` | Có | Thêm hoặc sửa vai trò của một người trong sổ phân quyền (`module`, `nguoi_id`, `vai`, `ten`) |
 | `DELETE /api/kenh-vao/nguoi/{module}/{nguoi_id}` | Có | Xoá một người khỏi sổ phân quyền kênh vào |
+| `GET /api/quyen/bang` | Có | Mọi ô quyền cấp được: các tab của lõi và một ô `module.<id>` cho mỗi module chưa thuộc tab nào |
 | `GET /api/kenh-vao/la` | Có | Danh sách người lạ gần đây nhắn tin tới bot |
 | `GET /api/kenh-vao/lenh` | Có | Danh sách các lệnh đã đăng ký trong lõi kèm vai tối thiểu |
 | `GET /api/kenh-vao/trang-thai` | Có | Thống kê số liệu kênh vào: `nhan`, `trung`, `vuot_han`, `tu_choi`, `lenh_chay`, `loi_kho` |

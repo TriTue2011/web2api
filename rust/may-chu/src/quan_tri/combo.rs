@@ -751,57 +751,41 @@ fn kiem_hinh_dang(ten: &str, du_lieu: &Value) -> Result<MucCombo, LoiApi> {
     let Some(obj) = du_lieu.as_object() else {
         return Err(loi_400("Combo phải là đối tượng JSON", "invalid_request"));
     };
-    let Some(buoc_arr) = obj.get("buoc").and_then(Value::as_array) else {
-        return Err(loi_400(
-            format!("«buoc» phải là danh sách 1–{TRAN_SO_BUOC} bước"),
-            "invalid_request",
-        ));
-    };
-    if buoc_arr.is_empty() || buoc_arr.len() > TRAN_SO_BUOC {
-        return Err(loi_400(
-            format!("«buoc» phải là danh sách 1–{TRAN_SO_BUOC} bước"),
-            "invalid_request",
-        ));
-    }
-    let mut buoc_chuan = Vec::with_capacity(buoc_arr.len());
-    for (idx, b) in buoc_arr.iter().enumerate() {
-        let i = idx + 1_usize;
-        let Some(b_obj) = b.as_object() else {
-            return Err(loi_400(
-                format!("Bước {i}: phải là đối tượng {{\"model\", \"bat\"}}"),
-                "invalid_request",
-            ));
-        };
-        let Some(model) = b_obj
-            .get("model")
-            .and_then(Value::as_str)
-            .filter(|s| mau_model_buoc_hop_le(s))
-        else {
-            return Err(loi_400(
-                format!("Bước {i}: «model» phải có dạng <tiền tố>/<tên> (ASCII in được, không khoảng trắng)"),
-                "invalid_request",
-            ));
-        };
-        if model.starts_with("combo/") {
-            return Err(loi_400(
-                format!("Bước {i}: không lồng combo trong combo"),
-                "invalid_request",
-            ));
-        }
-        let bat = match b_obj.get("bat") {
-            None => true,
-            Some(Value::Bool(v)) => *v,
-            Some(_) => {
-                return Err(loi_400(
-                    format!("Bước {i}: «bat» phải là true/false"),
-                    "invalid_request",
-                ));
+    fn kiem_buoc(obj: &Map<String, Value>, khoa: &str, bat_buoc: bool) -> Result<Vec<BuocCombo>, LoiApi> {
+        let Some(arr) = obj.get(khoa).and_then(Value::as_array) else {
+            if !bat_buoc && obj.get(khoa).is_none() {
+                return Ok(Vec::new());
             }
+            return Err(loi_400(format!("«{khoa}» phải là danh sách {}–{TRAN_SO_BUOC} bước", usize::from(bat_buoc)), "invalid_request"));
         };
-        buoc_chuan.push(BuocCombo {
-            model: model.to_string(),
-            bat,
-        });
+        if (bat_buoc && arr.is_empty()) || arr.len() > TRAN_SO_BUOC {
+            return Err(loi_400(format!("«{khoa}» phải là danh sách {}–{TRAN_SO_BUOC} bước", usize::from(bat_buoc)), "invalid_request"));
+        }
+        let mut chuan = Vec::with_capacity(arr.len());
+        for (idx, b) in arr.iter().enumerate() {
+            let i = idx + 1_usize;
+            let Some(b_obj) = b.as_object() else {
+                return Err(loi_400(format!("Bước {i}: phải là đối tượng {{\"model\", \"bat\"}}"), "invalid_request"));
+            };
+            let Some(model) = b_obj.get("model").and_then(Value::as_str).filter(|s| mau_model_buoc_hop_le(s)) else {
+                return Err(loi_400(format!("Bước {i}: «model» phải có dạng <tiền tố>/<tên> (ASCII in được, không khoảng trắng)"), "invalid_request"));
+            };
+            if model.starts_with("combo/") {
+                return Err(loi_400(format!("Bước {i}: không lồng combo trong combo"), "invalid_request"));
+            }
+            let bat = match b_obj.get("bat") {
+                None => true,
+                Some(Value::Bool(v)) => *v,
+                Some(_) => return Err(loi_400(format!("Bước {i}: «bat» phải là true/false"), "invalid_request")),
+            };
+            chuan.push(BuocCombo { model: model.to_string(), bat });
+        }
+        Ok(chuan)
+    }
+    let buoc_chuan = kiem_buoc(obj, "buoc", true)?;
+    let phu_chuan = kiem_buoc(obj, "phu", false)?;
+    if phu_chuan.iter().any(|p| buoc_chuan.iter().any(|b| b.model == p.model)) {
+        return Err(loi_400("Một model không được nằm ở cả nhóm Chính và nhóm Phụ", "invalid_request"));
     }
 
     let kha_nang = match obj.get("kha_nang") {
@@ -856,11 +840,15 @@ fn kiem_hinh_dang(ten: &str, du_lieu: &Value) -> Result<MucCombo, LoiApi> {
         None | Some(Value::Null) => None,
         Some(v) => Some(kiem_nhom(v)?),
     };
+    if nhom.is_some() && !phu_chuan.is_empty() {
+        return Err(loi_400("Combo code không được có nhóm «phu»", "invalid_request"));
+    }
     Ok(MucCombo {
         ten,
         mo_ta,
         kha_nang,
         buoc: buoc_chuan,
+        phu: phu_chuan,
         nhom,
     })
 }
@@ -912,6 +900,9 @@ fn combo_to_json(cb: &MucCombo) -> Value {
         "kha_nang": cb.kha_nang,
         "buoc": buoc,
     });
+    if !cb.phu.is_empty() {
+        ra["phu"] = Value::Array(cb.phu.iter().map(|b| json!({ "model": b.model, "bat": b.bat })).collect());
+    }
     if let Some(n) = &cb.nhom {
         ra["nhom"] = json!({"ke_hoach": n.ke_hoach, "kiem": n.kiem, "soat": n.soat, "ky_nang": n.ky_nang, "so_vong": n.so_vong});
     }
@@ -1900,7 +1891,13 @@ pub async fn chay_combo(
         return e.into_response();
     }
 
-    let Some(cb) = snap.combos.get(ten) else {
+    let (ten_goc, la_phu) = match ten.strip_suffix("#phu") {
+        Some(t) => (t, true),
+        None => (ten, false),
+    };
+    // Chỉ module trong nhà hỏi được nhóm Phụ; người khác thấy như combo không có.
+    let duoc = |cb: &&MucCombo| !la_phu || (danh_tinh.id.starts_with("module:") && !cb.phu.is_empty());
+    let Some(cb) = snap.combos.get(ten_goc).filter(duoc) else {
         return LoiApi::new(
             404_u16,
             format!("Không có combo '{ten}' (xem GET /v1/models)."),
@@ -1910,7 +1907,9 @@ pub async fn chay_combo(
         .into_response();
     };
     let toi_da = toi_da_giay();
-    chay_buoc(state, snap, danh_tinh, headers, than, stream, ten, &cb.buoc, viec, cong_giay(Instant::now(), toi_da), toi_da).await
+    let cac_buoc = if la_phu { &cb.phu } else { &cb.buoc };
+    // Hộp lại: trợ lý gọi combo, combo gọi máy từ xa; không hộp thì các khối tương lai lồng nhau làm tràn ngăn xếp.
+    Box::pin(chay_buoc(state, snap, danh_tinh, headers, than, stream, ten, cac_buoc, viec, cong_giay(Instant::now(), toi_da), toi_da)).await
 }
 
 /// Thử lần lượt một danh sách model: quyền của người gọi, cầu chì, hạn mức và phiên dính như nhau dù là bước của combo thường hay một
@@ -2146,7 +2145,7 @@ pub(super) async fn chay_buoc(
         };
 
         let kq_thu =
-            thu_mot_buoc(state, snap, ten, &b, &than, stream, han_buoc, thu_lai_nhanh, viec).await;
+            Box::pin(thu_mot_buoc(state, snap, ten, &b, &than, stream, han_buoc, thu_lai_nhanh, viec)).await;
 
         let (ma, resp_headers, resp_body) = match kq_thu {
             KetQuaThu::HetGio => {

@@ -69,6 +69,8 @@ pub(in crate::module_rust::tro_ly) struct Tach {
     pub ngay: Option<Ngay>,
     pub lap: Option<LapNoi>,
     pub noi_dung: Option<String>,
+    /// Giờ sau sớm hơn giờ trước trong cùng câu: phải hỏi sáng hay tối, không tự chốt buổi còn ở phía trước.
+    pub hoi_buoi: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -232,6 +234,7 @@ pub fn doc_tach(v: &Value) -> Option<Tach> {
         ngay,
         lap,
         noi_dung: chu(o.get("noidung"))?,
+        hoi_buoi: false,
     })
 }
 
@@ -405,10 +408,15 @@ fn dinh_ngay(ngay: Option<&Ngay>, hom_nay: NaiveDate) -> Result<Dinh, String> {
                 lan_toi(if am { Tim::NgayThangAm(d, m, n.nhuan) } else { Tim::NgayThangDuong(d, m) })
             } else if n.thang_sau {
                 if am {
-                    let (_, ta, ya, _) =
-                        ngay_am(hom_nay);
-                    let (m, y) = if ta == 12 { (1, ya + 1) } else { (ta + 1, ya) };
-                    let ngay_duong = am_sang_duong(i64::from(d), m, y, n.nhuan)
+                    // Tháng sau là tháng âm kế tiếp thật: đang ở tháng thường mà năm có tháng nhuận cùng số thì tháng sau là tháng nhuận đó.
+                    let (_, ta, _, nh) = ngay_am(hom_nay);
+                    let (m, y, nhuan) = (1..=40)
+                        .find_map(|i| {
+                            let (_, ta2, ya2, nh2) = ngay_am(hom_nay + Khoang::days(i));
+                            ((ta2, nh2) != (ta, nh)).then_some((ta2, ya2, nh2))
+                        })
+                        .unwrap_or((ta + 1, hom_nay.year() as i64, false));
+                    let ngay_duong = am_sang_duong(i64::from(d), m, y, nhuan)
                         .and_then(|(dd, mm, yy)| NaiveDate::from_ymd_opt(yy as i32, mm as u32, dd as u32))
                         .ok_or_else(|| format!("Tháng sau âm không có ngày {d} ạ, ngày nào ạ?"))?;
                     Ok(co_dinh(ngay_duong))
@@ -450,20 +458,45 @@ fn phut_buoi(gio: u32, phut: i64, kem: bool, buoi: Buoi) -> i64 {
     lech * 1440 + i64::from(h) * 60 + if kem { -phut } else { phut }
 }
 
+/// Hai ngày có tính ra cùng một ngày không: ô `am` không viết và `am: false` là một, `nhuan` chỉ có nghĩa khi âm.
+fn cung_ngay(a: &Ngay, b: &Ngay) -> bool {
+    let chuan = |n: &Ngay| {
+        let mut n = n.clone();
+        if n.am != Some(true) {
+            n.am = None;
+            n.nhuan = false;
+        }
+        n
+    };
+    chuan(a) == chuan(b)
+}
+
 /// «9h tối nay tắt đèn, 10h tắt quạt»: giờ sau không nói buổi mà không nói ngày hay lặp nào khác thì theo giờ ngay trước, chỉ khi như
 /// vậy nó vẫn tới sau.
-/// Không tới sau («9h tối nay …, 6h …») thì để nguyên cho `tinh` hỏi.
+/// Không tới sau («9h tối nay …, 6h …») thì đánh dấu để `tinh` hỏi sáng hay tối, không tự chốt buổi còn ở phía trước.
 pub fn noi_tiep(ds: &mut [Tach]) {
     for i in 1..ds.len() {
         let (truoc, sau) = ds.split_at_mut(i);
         let (tr, t) = (&truoc[i - 1], &mut sau[0]);
         let (Some(gio_tr), Some(buoi), Some(gio)) = (tr.gio, tr.buoi, t.gio) else { continue };
-        if t.buoi.is_some() || (t.ngay.is_some() && t.ngay != tr.ngay) || (t.lap.is_some() && t.lap != tr.lap) {
+        let khac_ngay = t.ngay.as_ref().is_some_and(|n| match &tr.ngay {
+            Some(tr_n) => !cung_ngay(n, tr_n),
+            None => n.kieu != KieuNgay::HomNay,
+        });
+        if t.buoi.is_some() || khac_ngay || (t.lap.is_some() && t.lap != tr.lap) {
             continue;
         }
         let phut = |t: &Tach, gio: u32| phut_buoi(gio, i64::from(t.phut.unwrap_or(0)), t.kem, buoi);
         if gio <= 12 && phut(t, gio) > phut(tr, gio_tr) {
-            (t.buoi, t.ngay, t.lap) = (Some(buoi), tr.ngay.clone(), tr.lap.clone());
+            (t.buoi, t.ngay, t.lap) = (Some(buoi), tr.ngay.clone().or(t.ngay.take()), tr.lap.clone());
+        } else if (1..=11).contains(&gio) && phut_buoi(gio, i64::from(t.phut.unwrap_or(0)), t.kem, Buoi::Chieu) > phut(tr, gio_tr) {
+            // «9h sáng mai họp, 3h đón con»: trong ngày ấy chỉ 3h chiều là tới sau.
+            (t.buoi, t.ngay, t.lap) = (Some(Buoi::Chieu), tr.ngay.clone().or(t.ngay.take()), tr.lap.clone());
+        } else if (1..=11).contains(&gio) {
+            t.hoi_buoi = true;
+            if t.ngay.is_none() {
+                t.ngay = tr.ngay.clone();
+            }
         }
     }
 }
@@ -471,9 +504,9 @@ pub fn noi_tiep(ds: &mut [Tach]) {
 /// Tính mốc từ các trường đã tách. `truoc` là ngày của câu trước cho «như trước».
 pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
     let thieu_viec = t.noi_dung.as_deref().is_none_or(|s| s.trim().is_empty());
-    let hoi = |cau_hoi: String| Moc::Hoi(if thieu_viec { format!("Em nhắc việc gì ạ? {cau_hoi}") } else { cau_hoi });
+    let hoi = |cau_hoi: String| Moc::Hoi(if thieu_viec { format!("{} {cau_hoi}", super::super::noi("{Em} nhắc việc gì ạ?")) } else { cau_hoi });
     let Some(hom_nay) = ngay_cua(bay_gio) else {
-        return Moc::Hoi("Em chưa tính được giờ ạ, nói lại giúp em ạ?".into());
+        return Moc::Hoi(super::super::noi("{Em} chưa tính được giờ ạ, nói lại giúp {em} ạ?"));
     };
 
     // «15 phút nữa»: mốc là bây giờ cộng số phút, bỏ qua giờ và ngày.
@@ -482,8 +515,24 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
             return hoi("Mốc đó đã qua rồi ạ, bao lâu nữa ạ?".into());
         }
         return match p.checked_mul(60).and_then(|giay| bay_gio.checked_add(giay)) {
-            Some(luc) if !thieu_viec => Moc::Du { luc, lap: Lap::Mot, am: false },
-            Some(_) => Moc::Hoi("Em nhắc việc gì ạ?".into()),
+            // Có cả lặp («15 phút nữa nhắc uống thuốc, lặp hằng ngày»): lần đầu sau số phút ấy, rồi lặp theo `lap` đúng giờ ấy.
+            Some(luc) if !thieu_viec => {
+                let lap = t
+                    .lap
+                    .as_ref()
+                    .filter(|l| !l.chu.trim().is_empty() && chuan(cau).contains(&chuan(&l.chu)))
+                    .map_or(Lap::Mot, |l| {
+                        let d = ngay_cua(luc).unwrap_or(hom_nay);
+                        match l.kieu {
+                            KieuLap::Ngay => Lap::Ngay,
+                            KieuLap::Tuan => Lap::Tuan(if l.thu.is_empty() { vec![d.weekday().number_from_monday()] } else { l.thu.clone() }),
+                            KieuLap::Thang => Lap::Thang(d.day()),
+                            KieuLap::Nam => Lap::Nam(d.day(), d.month()),
+                        }
+                    });
+                Moc::Du { luc, lap, am: false }
+            }
+            Some(_) => Moc::Hoi(super::super::noi("{Em} nhắc việc gì ạ?")),
             None => hoi("Mốc đó xa quá ạ, bao lâu nữa ạ?".into()),
         };
     }
@@ -588,7 +637,22 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
 
     // «30 Tết» năm tháng Chạp thiếu: không lặng lẽ đổi sang 29 hay nhảy năm khác mà hỏi. Lặp hằng năm thì luật lặp đã lấy ngày cuối tháng.
     if lap == Lap::Mot && dinh.thieu_30 {
-        return hoi(format!("Tháng âm này chỉ có 29 ngày, em nhắc {} được không ạ?", ta_ngay(dinh.dau, true)));
+        // Gửi tối ngày 29 thay cho 30: mốc 29 đề nghị đã qua thì không đề nghị mốc đã qua nữa.
+        let da_qua = dinh.dau < hom_nay
+            || (dinh.dau == hom_nay
+                && t.gio.is_some_and(|gio| {
+                    let phut = i64::from(t.phut.unwrap_or(0));
+                    let p = match t.buoi {
+                        Some(b) => phut_buoi(gio, phut, t.kem, b),
+                        None if (1..=11).contains(&gio) => i64::from(gio) * 60 + if t.kem { -phut } else { phut } + 720,
+                        None => phut_buoi(gio, phut, t.kem, Buoi::Sang),
+                    };
+                    luc_cua(dinh.dau, p).is_some_and(|luc| luc <= bay_gio)
+                }));
+        if da_qua {
+            return hoi("Tháng âm này chỉ có 29 ngày và mốc đó đã qua rồi ạ, ngày nào ạ?".into());
+        }
+        return hoi(format!("{} {} được không ạ?", super::super::noi("Tháng âm này chỉ có 29 ngày, {em} nhắc"), ta_ngay(dinh.dau, true)));
     }
 
     // Thiếu giờ thì hỏi giờ, không đoán; ngày âm đã rõ thì ghi luôn ngày dương đã đổi.
@@ -598,7 +662,7 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
         }
         let khi = if ngay.is_some() { format!("Ngày {} ", ta_ngay(dinh.dau, dinh.am)) } else { String::new() };
         return Moc::Hoi(if thieu_viec {
-            format!("Em nhắc việc gì, {khi}mấy giờ ạ?")
+            format!("{} {khi}mấy giờ ạ?", super::super::noi("{Em} nhắc việc gì,"))
         } else {
             format!("{khi}mấy giờ ạ?")
         });
@@ -614,7 +678,7 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
     } else if (1..=11).contains(&gio) {
         let sang = i64::from(gio) * 60 + if t.kem { -phut } else { phut };
         let toi = sang + 720;
-        let chon = if lap != Lap::Mot || dinh.tim == Some(Tim::MoiNgay) {
+        let chon = if t.hoi_buoi || lap != Lap::Mot || dinh.tim == Some(Tim::MoiNgay) {
             None
         } else {
             let con: Vec<i64> = [sang, toi]
@@ -635,7 +699,7 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
             None => {
                 let kia = if gio < 6 { "chiều" } else { "tối" };
                 return Moc::Hoi(if thieu_viec {
-                    format!("Em nhắc việc gì, {gio} giờ sáng hay {kia} ạ?")
+                    format!("{} {gio} giờ sáng hay {kia} ạ?", super::super::noi("{Em} nhắc việc gì,"))
                 } else {
                     format!("{gio} giờ sáng hay {kia} ạ?")
                 });
@@ -649,7 +713,7 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
     let luc = if lap == Lap::Mot {
         if dinh.co_dinh {
             let Some(luc) = luc_cua(dinh.dau, phut_ngay) else {
-                return hoi("Em chưa tính được giờ ạ, nói lại giúp em ạ?".into());
+                return hoi(super::super::noi("{Em} chưa tính được giờ ạ, nói lại giúp {em} ạ?"));
             };
             if luc <= bay_gio {
                 return hoi(format!("{} đã qua rồi ạ, ngày nào ạ?", ta_moc(luc, dinh.am)));
@@ -660,7 +724,7 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
             let mut d = dinh.dau;
             loop {
                 let Some(luc) = luc_cua(d, phut_ngay) else {
-                    return hoi("Em chưa tính được giờ ạ, nói lại giúp em ạ?".into());
+                    return hoi(super::super::noi("{Em} chưa tính được giờ ạ, nói lại giúp {em} ạ?"));
                 };
                 if luc > bay_gio {
                     break luc;
@@ -684,7 +748,7 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
         let lech = phut_ngay.div_euclid(1440);
         let dong_ho = phut_ngay.rem_euclid(1440);
         let Some(goc) = luc_cua(bat_dau, dong_ho) else {
-            return hoi("Em chưa tính được giờ ạ, nói lại giúp em ạ?".into());
+            return hoi(super::super::noi("{Em} chưa tính được giờ ạ, nói lại giúp {em} ạ?"));
         };
         let nguong = bay_gio - lech * 86_400;
         let luc_goc = if goc > nguong && khop(&lap, bat_dau) {
@@ -694,12 +758,12 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
         };
         match luc_goc {
             Some(luc) => luc + lech * 86_400,
-            None => return hoi("Em chưa tính được lần nhắc đầu ạ, nói lại giúp em ạ?".into()),
+            None => return hoi(super::super::noi("{Em} chưa tính được lần nhắc đầu ạ, nói lại giúp {em} ạ?")),
         }
     };
 
     if thieu_viec {
-        return Moc::Hoi(format!("Em nhắc việc gì lúc {} ạ?", ta_moc(luc, dinh.am)));
+        return Moc::Hoi(format!("{} {} ạ?", super::super::noi("{Em} nhắc việc gì lúc"), ta_moc(luc, dinh.am)));
     }
     Moc::Du { luc, lap, am: dinh.am }
 }
@@ -808,6 +872,26 @@ mod tests {
             gio("2027-01-30 18:00")
         );
         assert_eq!(ta_moc(gio("2027-02-20 07:00"), true), "07:00 thứ Bảy 20/02/2027 (rằm tháng Giêng)");
+    }
+
+    #[test]
+    fn thang_sau_am_la_thang_nhuan_cung_so() {
+        // 01/07/2025 đang ở tháng 6 âm thường, năm ấy nhuận tháng 6: mùng 10 tháng sau là mùng 10 tháng 6 nhuận, 03/08/2025.
+        let t = doc_tach(&json!({"gio": 7, "buoi": "sáng", "ngay": {"kieu": "ngày", "ngay": 10, "thangsau": true, "am": true, "mung": true}, "noidung": "việc"})).expect("tách");
+        assert_eq!(
+            tinh(&t, "mùng 10 tháng sau âm 7h sáng", None, gio("2025-07-01 07:05")),
+            Moc::Du { luc: gio("2025-08-03 07:00"), lap: Lap::Mot, am: true }
+        );
+    }
+
+    #[test]
+    fn sau_phut_kem_lap_hang_ngay() {
+        let (luc, lap, _) = du(
+            json!({"sauphut": 15, "lap": {"chu": "lặp hằng ngày", "kieu": "ngày"}, "noidung": "uống thuốc"}),
+            "15 phút nữa nhắc uống thuốc, lặp hằng ngày",
+        );
+        assert_eq!((luc, lap.clone()), (gio("2027-01-01 07:20"), Lap::Ngay));
+        assert_eq!(ke_tiep(&lap, luc, luc), Some(gio("2027-01-02 07:20")));
     }
 
     #[test]
@@ -927,6 +1011,16 @@ mod tests {
     }
 
     #[test]
+    fn ba_muoi_tet_gui_toi_29_thi_khong_de_nghi_moc_da_qua() {
+        // 05/02/2027 là 29 tháng Chạp thay cho 30; gửi lúc 21:00 hôm ấy cho 8h tối thì mốc 29 đã qua.
+        let t = doc_tach(&json!({"gio": 8, "buoi": "tối", "ngay": {"kieu": "ngày", "ngay": 30, "thang": 12, "am": true}, "noidung": "cúng"})).expect("tách");
+        match tinh(&t, "30 Tết 8h tối cúng", None, gio("2027-02-05 21:00")) {
+            Moc::Hoi(h) => assert!(h.contains("đã qua") && !h.contains("05/02/2027"), "{h}"),
+            Moc::Du { luc, .. } => panic!("phải hỏi, lại ra mốc {}", ta_moc(luc, true)),
+        }
+    }
+
+    #[test]
     fn ba_muoi_am_thang_du_va_hom_nay_la_30() {
         let t = doc_tach(&json!({"gio": 8, "buoi": "tối", "ngay": {"kieu": "ngày", "ngay": 30, "thang": 11, "am": true}, "noidung": "cúng"})).expect("tách");
         // 30/11 âm năm Bính Ngọ là 07/01/2027: nhắn trước đó lẫn nhắn đúng sáng hôm ấy đều ra tối hôm ấy.
@@ -982,6 +1076,39 @@ mod tests {
         let lap = json!({"gio": 9, "buoi": "tối", "lap": {"chu": "mỗi tối", "kieu": "ngày"}, "noidung": "tắt đèn"});
         let m = moc(json!([lap, {"gio": 10, "noidung": "tắt quạt"}]), "mỗi tối 9h tắt đèn, 10h tắt quạt");
         assert_eq!(m[1], Moc::Du { luc: gio("2027-01-01 22:00"), lap: Lap::Ngay, am: false });
+    }
+
+    #[test]
+    fn gio_sau_ngay_chep_khac_o_am_van_theo_buoi_truoc() {
+        let moc = |v: Value, cau: &str| -> Vec<Moc> {
+            let mut ds: Vec<Tach> = v.as_array().expect("danh sách").iter().map(|x| doc_tach(x).expect("tách")).collect();
+            noi_tiep(&mut ds);
+            ds.iter().map(|t| tinh(t, cau, None, bay())).collect()
+        };
+        // Ngày mai chép sang giờ sau có ghi `am: false`, giờ trước không ghi ô `am`: vẫn cùng một ngày tính ra.
+        let m = moc(
+            json!([{"gio": 9, "buoi": "tối", "ngay": {"kieu": "mai"}, "noidung": "tắt đèn"},
+                   {"gio": 10, "ngay": {"kieu": "mai", "am": false}, "noidung": "tắt quạt"}]),
+            "9h tối mai tắt đèn, 10h tắt quạt",
+        );
+        assert_eq!(m[1], Moc::Du { luc: gio("2027-01-02 22:00"), lap: Lap::Mot, am: false });
+        // Giờ sau sớm hơn giờ trước, ngày hôm nay chép sang: hỏi sáng hay tối, không tự chốt 18:00 vì 06:00 đã qua lúc 07:05.
+        let m = moc(
+            json!([{"gio": 9, "buoi": "tối", "ngay": {"kieu": "hôm nay"}, "noidung": "tắt đèn"},
+                   {"gio": 6, "ngay": {"kieu": "hôm nay", "am": false}, "noidung": "tắt quạt"}]),
+            "9h tối nay tắt đèn, 6h tắt quạt",
+        );
+        assert!(matches!(&m[1], Moc::Hoi(h) if h.contains("6 giờ sáng hay")), "{:?}", m[1]);
+        // Giờ trước buổi sáng: chỉ 3 giờ chiều là tới sau, không hỏi thừa và vẫn là ngày mai.
+        let m = moc(
+            json!([{"gio": 9, "buoi": "sáng", "ngay": {"kieu": "mai"}, "noidung": "họp"}, {"gio": 3, "noidung": "đón con"}]),
+            "9h sáng mai họp, 3h đón con",
+        );
+        assert_eq!(m[1], Moc::Du { luc: gio("2027-01-02 15:00"), lap: Lap::Mot, am: false });
+        // Giờ trước không nói ngày, giờ sau nói «hôm nay»: không được đẩy sang ngày mai.
+        let mut ds: Vec<Tach> = [json!({"gio": 9, "buoi": "tối", "noidung": "a"}), json!({"gio": 10, "ngay": {"kieu": "hôm nay"}, "noidung": "b"})].iter().map(|x| doc_tach(x).expect("tách")).collect();
+        noi_tiep(&mut ds);
+        assert!(matches!(tinh(&ds[1], "9h tối a, 10h hôm nay b", None, gio("2027-01-01 23:00")), Moc::Hoi(_)));
     }
 
     #[test]

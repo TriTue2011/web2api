@@ -924,9 +924,28 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
     let tam = muc.p.join(format!(".w2a-{}", crate::kho_web::sinh_token()));
     ghi_nguyen_tu_quyen(&tam, noi_dung.as_bytes(), 0o600).map_err(|_| loi_kho())?;
     let bam_moi = (!giong_cu).then_some(sha256.as_str());
+    // Sao lưu bản cũ trước khi thay: ghi sổ hỏng ở bước công bố thì
+    // hoàn tác đúng bản cũ, kỹ năng đang bật vẫn chạy như trước.
+    let sao_luu = muc.p.join(format!(".w2a-cu-{}", crate::kho_web::sinh_token()));
+    if da_co
+        && fs::copy(&p, &sao_luu).is_err()
+    {
+        let _ = fs::remove_file(&tam);
+        let _ = fs::remove_file(&sao_luu);
+        return Err(loi_kho());
+    }
+    let (p_hoan, sao_hoan) = (p.clone(), sao_luu.clone());
     let kq = doi_tep(goc, &mut so, ten, bat.then_some(sha256.as_str()), bam_moi, || {
         fs::rename(&tam, &p).map_err(|_| loi_kho())
-    }, || {});
+    }, move || {
+        if da_co {
+            let _ = fs::rename(&sao_hoan, &p_hoan);
+        }
+    });
+    // Hoàn tác không được thì giữ bản sao lại để còn cứu.
+    if kq.is_ok() || fs::read(&p).ok().is_some_and(|nay| fs::read(&sao_luu).is_ok_and(|cu| cu == nay)) {
+        let _ = fs::remove_file(&sao_luu);
+    }
     if let Err(e) = kq {
         let _ = fs::remove_file(&tam);
         return Err(e);
@@ -1083,6 +1102,59 @@ async fn delete_loi_cong_bo_so_van_giu_ky_nang_dang_bat() {
     assert_eq!(fs::read_dir(goc.join("ky_nang/thu")).unwrap().count(), 1);
     assert_eq!(goi("DELETE", Body::empty()).await.unwrap().status(), StatusCode::OK);
     assert!(!goc.join("ky_nang/thu/SKILL.md").exists());
+    fs::remove_dir_all(goc).unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn put_loi_cong_bo_so_van_giu_ban_cu_dang_bat() {
+    use axum::body::Body;
+    use axum::extract::ConnectInfo;
+    use axum::http::{StatusCode, header};
+    use std::net::{Ipv4Addr, SocketAddr};
+    use tower::ServiceExt;
+
+    let goc = std::env::temp_dir().join(format!("w2a-ky-nang-{}", crate::kho_web::sinh_token()));
+    fs::create_dir_all(&goc).unwrap();
+    let khoa = "khoa-quan-tri-gia-kiem-thu-sua-0000000001";
+    let cau_hinh = crate::cau_hinh::CauHinh::tu_tra_cuu(|ten| match ten {
+        "WEB2API_DATA" => Some(goc.to_string_lossy().into_owned()),
+        "WEB2API_ADMIN_KEY" => Some(khoa.to_string()),
+        _ => None,
+    });
+    let app = crate::tao_router(AppState::moi(cau_hinh).unwrap());
+    let goi = |than: Body| {
+        let req = Request::builder()
+            .method("PUT")
+            .uri("/api/ky-nang/thu")
+            .header(header::HOST, "testserver")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::AUTHORIZATION, format!("Bearer {khoa}"))
+            .extension(ConnectInfo(SocketAddr::from((Ipv4Addr::LOCALHOST, 12345))))
+            .body(than).unwrap();
+        app.clone().oneshot(req)
+    };
+    let cu = "---\nname: thu\ndescription: Thử\n---\nBản cũ";
+    let moi = "---\nname: thu\ndescription: Thử\n---\nBản mới";
+    let than = json!({"noi_dung": cu, "bat": true});
+    assert_eq!(goi(Body::from(than.to_string())).await.unwrap().status(), StatusCode::OK);
+    let so = fs::read(goc.join("ky_nang/bat.json")).unwrap();
+    let than_moi = json!({
+        "noi_dung": moi,
+        "bat": true,
+        "sha256_cu": sha256_hex(cu.as_bytes()),
+    });
+
+    THU_LOI_CONG_BO.with(|thu| thu.set(true));
+    let resp = goi(Body::from(than_moi.to_string())).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(fs::read(goc.join("ky_nang/bat.json")).unwrap(), so);
+    assert_eq!(fs::read_to_string(goc.join("ky_nang/thu/SKILL.md")).unwrap(), cu);
+    assert_eq!(chon(&goc, &["thu"], usize::MAX).unwrap(), vec![cu]);
+    assert_eq!(fs::read_dir(goc.join("ky_nang/thu")).unwrap().count(), 1);
+    assert_eq!(goi(Body::from(than_moi.to_string())).await.unwrap().status(), StatusCode::OK);
+    assert_eq!(fs::read_to_string(goc.join("ky_nang/thu/SKILL.md")).unwrap(), moi);
+    assert_eq!(chon(&goc, &["thu"], usize::MAX).unwrap(), vec![moi]);
     fs::remove_dir_all(goc).unwrap();
 }
 

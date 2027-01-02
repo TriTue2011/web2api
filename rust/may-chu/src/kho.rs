@@ -91,6 +91,7 @@ pub struct MucCatalog {
     pub loai: Option<String>,
     pub so_do_tim_kiem: Vec<String>,
     pub webhook: Option<Value>,
+    pub quyen_tab: Option<Value>,
     pub dich_vu_phu: Vec<String>,
     pub can_gpu: bool,
 }
@@ -128,6 +129,8 @@ pub struct MucCombo {
     pub mo_ta: String,
     pub kha_nang: Vec<String>,
     pub buoc: Vec<BuocCombo>,
+    /// Nhóm Phụ của combo Chính phụ; rỗng là combo Bình đẳng.
+    pub phu: Vec<BuocCombo>,
     /// Có thì đây là combo code: `buoc` là người viết, các vị trí còn lại ở đây.
     pub nhom: Option<NhomCode>,
 }
@@ -1451,6 +1454,8 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                 .filter(|s| !s.is_empty());
             let so_do_tim_kiem = mang_chuoi(obj.get("so_do_tim_kiem"));
             let webhook = obj.get("webhook").filter(|v| v.is_object()).cloned();
+            // Giữ cả `null` hay kiểu sai: đã khai mà không đọc được thì `quyen::tab_cua` đóng, không coi như chưa khai.
+            let quyen_tab = obj.get("quyen_tab").cloned();
             let dich_vu_phu = mang_chuoi(obj.get("dich_vu_phu"));
             let can_gpu = obj
                 .get("tai_nguyen")
@@ -1469,6 +1474,7 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     loai,
                     so_do_tim_kiem,
                     webhook,
+                    quyen_tab,
                     dich_vu_phu,
                     can_gpu,
                 },
@@ -1701,6 +1707,13 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
             if buoc.is_empty() {
                 continue;
             }
+            let phu: Vec<BuocCombo> = muc
+                .get("phu")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|b| Some(BuocCombo { model: b.get("model")?.as_str()?.to_string(), bat: b.get("bat").and_then(|v| v.as_bool()).unwrap_or(true) }))
+                .collect();
             let kha_nang = {
                 let ds = mang_chuoi(muc.get("kha_nang"));
                 if ds.is_empty() {
@@ -1721,6 +1734,7 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     mo_ta,
                     kha_nang,
                     buoc,
+                    phu,
                     nhom: NhomCode::doc(muc.get("nhom")),
                 },
             );

@@ -314,7 +314,13 @@ pub(super) fn duyet_tar(r: &mut impl Read, mut muc: impl FnMut(&str, u64, &mut d
 /// Một mục tệp nguồn cần ghi vào gói `.w2a` bản 2.
 pub(super) struct TepNguon<'a> {
     pub duong_dan_tuong_doi: &'a str,
-    pub duong_dan_thuc: &'a Path,
+    pub nguon: Nguon<'a>,
+}
+
+/// Nội dung lấy từ đâu. Bí mật đã giải mã chỉ ở trong bộ nhớ, không ghi bản rõ ra ổ.
+pub(super) enum Nguon<'a> {
+    Tep(&'a Path),
+    BoNho(&'a [u8]),
 }
 
 /// Bản kê cuối gói lưu cỡ và mã băm SHA-256 hex của từng tệp.
@@ -414,9 +420,11 @@ pub(super) fn ghi_goi_v2<W: Write>(mat_khau: &str, ds_tep: &[TepNguon<'_>], ra: 
         if !da_thay.insert(rel_chuan.to_string_lossy().to_lowercase()) {
             return Err(LoiGoi::NoiDung("trùng đường dẫn trong gói".into()));
         }
-        let meta = fs::symlink_metadata(tep.duong_dan_thuc).map_err(LoiGoi::Dia)?;
-        if meta.file_type().is_symlink() || !meta.is_file() {
-            return Err(LoiGoi::NoiDung("nguồn không phải tệp thường".into()));
+        if let Nguon::Tep(duong) = tep.nguon {
+            let meta = fs::symlink_metadata(duong).map_err(LoiGoi::Dia)?;
+            if meta.file_type().is_symlink() || !meta.is_file() {
+                return Err(LoiGoi::NoiDung("nguồn không phải tệp thường".into()));
+            }
         }
     }
 
@@ -425,11 +433,15 @@ pub(super) fn ghi_goi_v2<W: Write>(mat_khau: &str, ds_tep: &[TepNguon<'_>], ra: 
     let mut dem = vec![0_u8; KHUC];
 
     for tep in ds_tep {
-        let meta = fs::metadata(tep.duong_dan_thuc).map_err(LoiGoi::Dia)?;
-        let co = meta.len();
+        let (co, mut f): (u64, Box<dyn Read + '_>) = match tep.nguon {
+            Nguon::Tep(duong) => {
+                let f = File::open(duong).map_err(LoiGoi::Dia)?;
+                (f.metadata().map_err(LoiGoi::Dia)?.len(), Box::new(f))
+            }
+            Nguon::BoNho(chu) => (chu.len() as u64, Box::new(chu)),
+        };
         ghi_dau(&mut ghi_ma, tep.duong_dan_tuong_doi, co).map_err(LoiGoi::from)?;
 
-        let mut f = File::open(tep.duong_dan_thuc).map_err(LoiGoi::Dia)?;
         let mut hasher = Sha256::new();
         let mut da_doc = 0_u64;
         loop {
@@ -654,7 +666,7 @@ mod tests {
         let ten = "anh\tthu\u{1}.jpg";
         let tep = nguon.join(ten);
         fs::write(&tep, b"du lieu thu").unwrap();
-        let ds = [TepNguon { duong_dan_tuong_doi: ten, duong_dan_thuc: &tep }];
+        let ds = [TepNguon { duong_dan_tuong_doi: ten, nguon: Nguon::Tep(&tep) }];
         let goi = ghi_goi_v2(MK, &ds, Vec::new()).unwrap();
 
         // Kiểm tra bản kê bằng bộ đọc JSON chuẩn, độc lập với bộ mở gói.
@@ -683,8 +695,8 @@ mod tests {
         let nguon = std::env::temp_dir().join(format!("w2a-nguon-{}", crate::kho_web::sinh_token()));
         fs::write(&nguon, b"du lieu thu").unwrap();
         let ds = [
-            TepNguon { duong_dan_tuong_doi: "camera/Anh.jpg", duong_dan_thuc: &nguon },
-            TepNguon { duong_dan_tuong_doi: "camera/anh.jpg", duong_dan_thuc: &nguon },
+            TepNguon { duong_dan_tuong_doi: "camera/Anh.jpg", nguon: Nguon::Tep(&nguon) },
+            TepNguon { duong_dan_tuong_doi: "camera/anh.jpg", nguon: Nguon::Tep(&nguon) },
         ];
         let mut ra = Vec::new();
         let kq = ghi_goi_v2(MK, &ds, &mut ra);
@@ -705,7 +717,7 @@ mod tests {
         fs::write(&nguon, b"du lieu thu").unwrap();
         let ds = [TepNguon {
             duong_dan_tuong_doi: "module/du-lieu/tep-thu",
-            duong_dan_thuc: &nguon,
+            nguon: Nguon::Tep(&nguon),
         }];
         let goi = ghi_goi_v2(MK, &ds, Vec::new()).unwrap();
         mo_goi_v2(MK, goi.as_slice(), &dich, 1024).unwrap();
@@ -828,9 +840,9 @@ mod tests {
         fs::write(&f3m, vec![0x3c_u8; 3 * 1024 * 1024]).unwrap();
 
         let ds = [
-            TepNguon { duong_dan_tuong_doi: "rong.bin", duong_dan_thuc: &f0 },
-            TepNguon { duong_dan_tuong_doi: "khuc64.bin", duong_dan_thuc: &f64 },
-            TepNguon { duong_dan_tuong_doi: "ba_mb.bin", duong_dan_thuc: &f3m },
+            TepNguon { duong_dan_tuong_doi: "rong.bin", nguon: Nguon::Tep(&f0) },
+            TepNguon { duong_dan_tuong_doi: "khuc64.bin", nguon: Nguon::Tep(&f64) },
+            TepNguon { duong_dan_tuong_doi: "ba_mb.bin", nguon: Nguon::Tep(&f3m) },
         ];
         let goi_bytes = ghi_goi_v2(MK, &ds, Vec::new()).unwrap();
 

@@ -109,10 +109,26 @@ pub(crate) async fn tim(state: &AppState, snap: &ThongTinSnapshot, danh_tinh: &D
     if !crate::tuyen::tao_danh_sach_models(snap, danh_tinh).iter().any(|m| m["id"] == model) {
         return None;
     }
-    let tien_to = model.split_once('/')?.0;
-    let may = snap.tu_xa.values().find(|t| t.tien_to == tien_to)?;
-    if !may_trong_nha(may).await {
-        return None;
+    if let Some(ten) = model.strip_prefix("combo/") {
+        let cb = snap.combos.get(ten)?;
+        let mut co_bat = false;
+        for b in cb.buoc.iter().filter(|b| b.bat) {
+            co_bat = true;
+            let tien_to = b.model.split_once('/')?.0;
+            let may = snap.tu_xa.values().find(|t| t.tien_to == tien_to)?;
+            if !may_trong_nha(may).await {
+                return None;
+            }
+        }
+        if !co_bat {
+            return None;
+        }
+    } else {
+        let tien_to = model.split_once('/')?.0;
+        let may = snap.tu_xa.values().find(|t| t.tien_to == tien_to)?;
+        if !may_trong_nha(may).await {
+            return None;
+        }
     }
     let tro_ly = ds.into_iter().next()?;
     // Trợ lý chỉ nhận câu cuối, không thấy tệp của lượt trước: câu hỏi tiếp về tệp đó phải để chính model đọc.

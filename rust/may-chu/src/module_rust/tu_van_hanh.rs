@@ -30,6 +30,9 @@ struct Chuyen {
     /// Chưa báo: số lượt lỗi, từ SO_LUOT trở đi là số lượt ổn cộng mốc xác nhận. Đã báo: số lượt ổn.
     dem: u32,
     da_bao: bool,
+    /// Đã có mã mới đếm thay chuyện này: giữ trong sổ nhưng cảm biến không đếm nữa.
+    #[serde(default)]
+    an: bool,
 }
 
 type So = BTreeMap<String, Chuyen>;
@@ -39,6 +42,8 @@ trait DaKiem {
     fn da_kiem(&self, ma: &str) -> bool;
 
     fn chuyen_ma(&self, _: &mut So) {}
+
+    fn danh_dau_trung(&self, _: &mut So) {}
 }
 
 #[derive(Default)]
@@ -49,6 +54,8 @@ struct KiemNguon {
     thieu_ma: BTreeSet<String>,
     /// Mã theo nhãn của những tài khoản không có mã riêng đang lỗi.
     nhan_loi: BTreeSet<String>,
+    /// Nhãn cũ → mã mới của tài khoản đang lỗi mang nhãn đó.
+    loi_theo_nhan: BTreeMap<String, String>,
 }
 
 impl DaKiem for KiemNguon {
@@ -71,6 +78,19 @@ impl DaKiem for KiemNguon {
             let Some(moi) = moi else { continue };
             if cu != moi && !so.contains_key(moi) && let Some(c) = so.remove(cu) {
                 so.insert(moi.clone(), c);
+            }
+        }
+    }
+
+    fn danh_dau_trung(&self, so: &mut So) {
+        // Hai tài khoản trùng nhãn nên không chuyển mã được; mã mới đã xác nhận thì
+        // chuyện theo nhãn cũ là cùng một chuyện, cảm biến chỉ đếm mã mới.
+        so.values_mut().for_each(|c| c.an = false);
+        for (nhan, ma) in &self.loi_theo_nhan {
+            if so.get(ma).is_some_and(|c| c.xac_nhan())
+                && let Some(c) = so.get_mut(nhan)
+            {
+                c.an = true;
             }
         }
     }
@@ -122,6 +142,7 @@ fn ghep(so: &mut So, thay: &BTreeMap<String, String>, kiem_nguon: impl DaKiem, k
             c.dem += 1;
         }
     }
+    kiem_nguon.danh_dau_trung(so);
     let mut moi = Vec::new();
     let mut xong = Vec::new();
     so.retain(|ma, c| {
@@ -143,10 +164,10 @@ fn ghep(so: &mut So, thay: &BTreeMap<String, String>, kiem_nguon: impl DaKiem, k
         if on < SO_LUOT {
             return true;
         }
-        if c.da_bao {
+        if c.da_bao && !c.an {
             xong.push(ma.clone());
         }
-        c.da_bao
+        c.da_bao && !c.an
     });
     (moi, xong)
 }
@@ -171,6 +192,7 @@ fn doc_suc_khoe(ncc: &str, ten: &str, v: &Value, ra: &mut BTreeMap<String, Strin
                         nguon.thieu_ma.insert(ncc.to_string());
                     }
                     nguon.nhan_loi.insert(format!("tk:{ncc}:{ai}"));
+                    nguon.loi_theo_nhan.entry(format!("tk:{ncc}:{ai}")).or_insert_with(|| moi.clone());
                 }
                 // Sổ cũ dùng nhãn; hai tài khoản trùng nhãn thì không đoán.
                 nguon.doi_ma.entry(format!("tk:{ncc}:{ai}"))
@@ -298,6 +320,7 @@ impl TuVanHanh {
                     nguon.doi_ma.extend(k.doi_ma);
                     nguon.thieu_ma.extend(k.thieu_ma);
                     nguon.nhan_loi.extend(k.nhan_loi);
+                    nguon.loi_theo_nhan.extend(k.loi_theo_nhan);
                 }
             }
             kiem.insert("phien".into());
@@ -412,7 +435,7 @@ impl TuVanHanh {
 }
 
 fn gia_tri_canh(so: &So) -> String {
-    match so.values().filter(|c| c.xac_nhan()).count() {
+    match so.values().filter(|c| c.xac_nhan() && !c.an).count() {
         0 => "Không có chuyện gì".to_string(),
         n => format!("{n} chuyện cần để ý"),
     }
@@ -677,7 +700,7 @@ mod tests {
     async fn nhan_cu_khong_phan_dinh_duoc_khong_bao_da_on() {
         let (p, kho) = kho_tam("nhan-cu-mo-ho");
         kho.sua(|so| {
-            so.insert("tk:x:nhãn cũ".into(), Chuyen { cau: "Tài khoản hỏng".into(), dem: 0, da_bao: true });
+            so.insert("tk:x:nhãn cũ".into(), Chuyen { cau: "Tài khoản hỏng".into(), dem: 0, da_bao: true, an: false });
         }).unwrap();
         let v = json!({"tai_khoan": [
             {"thu_tu": 0, "vai_tro": "dang_dung", "email_che": "nhãn cũ"},
@@ -696,6 +719,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(p);
     }
 
+    #[test]
+    fn nhan_cu_trung_cam_bien_chi_dem_mot_chuyen() {
+        let mut so = So::from([("tk:x:nhãn cũ".into(), Chuyen { cau: "Tài khoản hỏng".into(), dem: 0, da_bao: true, an: false })]);
+        let v = json!({"tai_khoan": [
+            {"thu_tu": 0, "vai_tro": "dang_dung", "email_che": "nhãn cũ"},
+            {"thu_tu": 1, "vai_tro": "loi", "email_che": "nhãn cũ"}
+        ]});
+        for _ in 0..SO_LUOT {
+            let mut thay = BTreeMap::new();
+            let kiem = doc_suc_khoe("x", "X", &v, &mut thay);
+            ghep(&mut so, &thay, kiem, false);
+            assert_eq!(gia_tri_canh(&so), "1 chuyện cần để ý");
+        }
+        // Chuyện cũ vẫn ở trong sổ, chưa bị coi là đã ổn.
+        assert!(so["tk:x:nhãn cũ"].da_bao);
+    }
+
     /// Nhãn cũ trùng mà mọi tài khoản đều khoẻ, hoặc tài khoản đang lỗi có nhãn khác: chuyện cũ đã hết.
     #[test]
     fn nhan_cu_het_loi_khi_khong_con_tai_khoan_nao_co_the_la_no() {
@@ -703,7 +743,7 @@ mod tests {
             json!([{"thu_tu": 0, "vai_tro": "dang_dung", "email_che": "nhãn cũ"}, {"thu_tu": 1, "vai_tro": "du_phong", "email_che": "nhãn cũ"}]),
             json!([{"thu_tu": 0, "vai_tro": "dang_dung"}, {"thu_tu": 1, "vai_tro": "loi", "email_che": "nhãn khác"}]),
         ] {
-            let mut so = So::from([("tk:x:nhãn cũ".into(), Chuyen { cau: "hỏng".into(), dem: 0, da_bao: true })]);
+            let mut so = So::from([("tk:x:nhãn cũ".into(), Chuyen { cau: "hỏng".into(), dem: 0, da_bao: true, an: false })]);
             let v = json!({"tai_khoan": ds});
             let het = (0..SO_LUOT).any(|_| {
                 let mut thay = BTreeMap::new();
@@ -713,7 +753,7 @@ mod tests {
             assert!(het, "{v}");
         }
         // Tài khoản đang lỗi không có nhãn: có thể chính là nó, chưa được coi là hết.
-        let mut so = So::from([("tk:x:nhãn cũ".into(), Chuyen { cau: "hỏng".into(), dem: 0, da_bao: true })]);
+        let mut so = So::from([("tk:x:nhãn cũ".into(), Chuyen { cau: "hỏng".into(), dem: 0, da_bao: true, an: false })]);
         let v = json!({"tai_khoan": [{"thu_tu": 0, "vai_tro": "loi"}, {"thu_tu": 1, "vai_tro": "dang_dung"}]});
         for _ in 0..SO_LUOT {
             let mut thay = BTreeMap::new();
@@ -724,7 +764,7 @@ mod tests {
 
     #[test]
     fn tat_kiem_dia_hoac_doc_hong_khong_tinh_la_het_loi() {
-        let mut so = So::from([("dia".into(), Chuyen { cau: "đầy".into(), dem: 0, da_bao: true })]);
+        let mut so = So::from([("dia".into(), Chuyen { cau: "đầy".into(), dem: 0, da_bao: true, an: false })]);
         let mut thay = BTreeMap::new();
         for _ in 0..SO_LUOT {
             assert!(ghep(&mut so, &thay, true, false).1.is_empty());
@@ -741,7 +781,7 @@ mod tests {
 
     #[test]
     fn doc_dia_hong_ngat_hai_luot_xac_nhan_da_on() {
-        let mut so = So::from([("dia".into(), Chuyen { cau: "đầy".into(), dem: 0, da_bao: true })]);
+        let mut so = So::from([("dia".into(), Chuyen { cau: "đầy".into(), dem: 0, da_bao: true, an: false })]);
         let mut thay = BTreeMap::new();
         let on = json!({"tong": 100, "trong": 50});
         for v in [&on, &Value::Null, &on] {
@@ -776,8 +816,8 @@ mod tests {
         let (p, kho) = kho_tam("gui-hong");
         let thay = BTreeMap::from([("tk:x:1".into(), "Tài khoản hỏng".into())]);
         kho.sua(|so| {
-            so.insert("dia".into(), Chuyen { cau: "đầy".into(), dem: 1, da_bao: true });
-            so.insert("tk:x:1".into(), Chuyen { cau: "Tài khoản hỏng".into(), dem: 1, da_bao: false });
+            so.insert("dia".into(), Chuyen { cau: "đầy".into(), dem: 1, da_bao: true, an: false });
+            so.insert("tk:x:1".into(), Chuyen { cau: "Tài khoản hỏng".into(), dem: 1, da_bao: false, an: false });
         }).unwrap();
         let mut truoc = kho.doc().unwrap();
         ghep(&mut truoc, &thay, true, true);

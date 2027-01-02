@@ -19,6 +19,9 @@ export async function ve(cho, nguCanh) {
     return p;
   };
   nguCanh.datNutPhu(h('span', {}));
+  nguCanh.datChanRoi?.(async () => !cauDangGo.trim() || ((await hoi({
+    ten: 'Rời tab Lịch', chu: 'Câu đang gõ dở sẽ mất. Anh tiếp tục chứ?', nut: 'Tiếp tục',
+  })) && conSong()));
 
   let congCu = [];
   let nguonSuKien = null;
@@ -28,7 +31,7 @@ export async function ve(cho, nguCanh) {
   let nhac = [];
   let loiSuKien = null;
   let loiNhac = null;
-  let coModelNha = false;
+  let modelNha = '';
   let ngayChon = homNay();
   let dauTuanChon = dauTuan(ngayChon);
   let cauDangGo = '';
@@ -41,6 +44,10 @@ export async function ve(cho, nguCanh) {
   const dangXong = new Set();
   let cauDangGui = '';
   let khoangDaTai = null;
+  let khoangDangTai = null;
+  let viecTai;
+  // Ngày cuối mà danh sách sự kiện đang có chắc chắn đủ.
+  let suKienDen = '';
   let dangTaiKhoang = false;
   let luotTaiKhoang = 0;
 
@@ -120,26 +127,38 @@ export async function ve(cho, nguCanh) {
     }
   }
 
+  // Gọi chồng nhau thì mọi nơi cùng chờ lượt mới nhất: lượt cũ bị bỏ, vẽ theo nó là vẽ dữ liệu cũ.
   async function napDuLieu(tuCan, denCan) {
+    viecTai = taiMotLuot(tuCan, denCan);
+    await choTaiXong();
+  }
+  async function choTaiXong() {
+    let viec;
+    while (viec !== viecTai) { viec = viecTai; await viec; }
+  }
+  async function taiMotLuot(tuCan, denCan) {
     const luot = ++luotTaiKhoang;
-    const tu = [khoangDaTai?.tu, tuCan, congNgay(homNay(), -62)]
+    const tu = [khoangDaTai?.tu, khoangDangTai?.tu, tuCan, congNgay(homNay(), -62)]
       .filter(Boolean).sort()[0];
-    const den = [khoangDaTai?.den, denCan, congNgay(homNay(), 93)]
+    const den = [khoangDaTai?.den, khoangDangTai?.den, denCan, congNgay(homNay(), 93)]
       .filter(Boolean).sort().at(-1);
-    khoangDaTai = { tu, den };
+    khoangDangTai = { tu, den };
     dangTaiKhoang = true;
     const viec = [];
     if (nguonSuKien) {
       const tran = (ten) => thamSoTran(nguonSuKien, 'su_kien_sap_toi', ten);
       const canNgay = Math.max(31,
         Math.ceil((Date.parse(den) - Date.parse(homNay())) / 86400000));
-      viec.push(goi(nguonSuKien, 'su_kien_sap_toi', {
-        so_ngay: Math.min(canNgay, tran('so_ngay')),
-        toi_da: Math.min(200, tran('toi_da')),
-      }, conSong)
+      const soNgay = Math.min(canNgay, tran('so_ngay'));
+      const toiDa = Math.min(200, tran('toi_da'));
+      viec.push(goi(nguonSuKien, 'su_kien_sap_toi', { so_ngay: soNgay, toi_da: toiDa }, conSong)
         .then((j) => {
           if (luot !== luotTaiKhoang) return;
           suKien = Array.isArray(j?.ket_qua?.su_kien) ? j.ket_qua.su_kien : [];
+          // Nhận đủ trần số mục thì từ ngày của mục cuối trở đi có thể đã bị cắt.
+          const cuoi = suKien.length >= toiDa
+            ? suKien.map((s) => maCuaLuc(s.bat_dau)).filter(Boolean).sort().at(-1) : '';
+          suKienDen = cuoi ? congNgay(cuoi, -1) : congNgay(homNay(), soNgay);
           loiSuKien = null;
         })
         .catch((e) => {
@@ -159,9 +178,17 @@ export async function ve(cho, nguCanh) {
     try {
       await Promise.all(viec);
     } finally {
-      if (luot === luotTaiKhoang) dangTaiKhoang = false;
+      if (luot === luotTaiKhoang) {
+        dangTaiKhoang = false; khoangDaTai = khoangDangTai; khoangDangTai = null;
+      }
     }
   }
+  // Lời nói rõ phần sự kiện chưa xem được trong khoảng này; đủ thì rỗng.
+  const thieuSuKien = (tu, den) => {
+    if (!nguonSuKien || loiSuKien || dangTaiKhoang || !suKienDen) return '';
+    if (den > suKienDen) return `Sự kiện lịch mới xem được tới ${ngayNgan(suKienDen)}.`;
+    return tu < homNay() ? 'Sự kiện lịch của ngày đã qua không xem lại được.' : '';
+  };
   const canTaiKhoang = (tu, den) => !khoangDaTai
     || tu < khoangDaTai.tu || den > khoangDaTai.den;
 
@@ -169,8 +196,8 @@ export async function ve(cho, nguCanh) {
     try {
       const { j } = await K.goi('v1/models');
       const ds = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : [];
-      coModelNha = ds.some((m) => m?.trong_nha === true || (typeof m === 'string' ? m : m?.id) === 'tro-ly/nha');
-    } catch { coModelNha = false; }
+      modelNha = ds.find((m) => m?.trong_nha === true)?.id || '';
+    } catch { modelNha = ''; }
   }
 
   function hangMuc(m, gon) {
@@ -414,7 +441,7 @@ export async function ve(cho, nguCanh) {
       await Promise.all([
         napAmChoNgay(cacNgay),
         canTaiKhoang(cacNgay[0], cacNgay[cacNgay.length - 1])
-          ? napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]) : null,
+          ? napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]) : choTaiXong(),
       ]);
       if (luot !== luotThang || thangVe !== thang || !conSong() || !p.phanTu.open) return;
       const oNgay = cacNgay.map((ma) => {
@@ -463,7 +490,12 @@ export async function ve(cho, nguCanh) {
             class: 'nut', type: 'button', 'data-bam': 'hom-nay-thang',
             onclick: () => { thang = thangCua(homNay()); veThang('[data-bam="hom-nay-thang"]'); },
           }, 'Hôm nay')),
-        h('div', { class: 'ds-luoi-thang' }, oNgay));
+        h('div', { class: 'ds-luoi-thang' }, oNgay),
+        ...[loiSuKien, loiNhac].filter(Boolean).map((e) => baoLoi(e, async () => {
+          await napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]); veThang(); veLai();
+        })),
+        ...[thieuSuKien(dau, congNgay(`${themThang(thangVe, 1)}-01`, -1))].filter(Boolean)
+          .map((chu) => h('p', { class: 'chu-phu' }, chu)));
       if (chonLai) than.querySelector(chonLai)?.focus({ preventScroll: true });
     };
     veThang();
@@ -477,7 +509,6 @@ export async function ve(cho, nguCanh) {
     }
     const cacNgayTuan = Array.from({ length: 7 }, (_, i) => congNgay(dauTuanChon, i));
     const denCan = congNgay(ngayChon, 31);
-    const tranXem = Math.min(thamSoTran(nguonSuKien, 'su_kien_sap_toi', 'so_ngay'), 3650);
     if (!dangTaiKhoang && canTaiKhoang(cacNgayTuan[0], denCan)) {
       napDuLieu(cacNgayTuan[0], denCan)
         .then(() => { if (conSong()) veLai(chonLai); });
@@ -500,6 +531,8 @@ export async function ve(cho, nguCanh) {
     mucTrongNgay(ma).length ? h('span', { class: 'ds-cham-viec' }) : h('span', { class: 'ds-cham-trong' })));
 
     const viecNgay = mucTrongNgay(ngayChon);
+    const thieuNgay = thieuSuKien(ngayChon, ngayChon);
+    const thieuSapToi = thieuSuKien(congNgay(ngayChon, 1), denCan);
     const oThem = h('input', {
       type: 'text', 'data-o-them': '', 'aria-label': 'Thêm bằng một câu',
       placeholder: 'Thêm bằng một câu: mai 8 giờ đi khám', value: cauDangGo,
@@ -531,7 +564,7 @@ export async function ve(cho, nguCanh) {
       try {
         const { j } = await K.goi('v1/chat/completions', {
           method: 'POST',
-          json: { model: 'tro-ly/nha', messages: [{ role: 'user', content: cau }] },
+          json: { model: modelNha, messages: [{ role: 'user', content: cau }] },
         });
         if (luot !== luotGuiCau || !conSong()) return;
         datDap(j?.choices?.[0]?.message?.content || 'Trợ lý đã nhận câu của anh.');
@@ -551,6 +584,8 @@ export async function ve(cho, nguCanh) {
         if (luot === luotGuiCau) {
           dangGuiCau = false; cauDangGui = '';
           nutGui.disabled = false; nutDung.hidden = true;
+          // Lịch đã vẽ lại trong lúc chờ thì mấy nút trên là bản cũ: vẽ lại theo trạng thái mới.
+          if (!nutGui.isConnected && conSong()) veLai();
         }
       }
     };
@@ -569,6 +604,10 @@ export async function ve(cho, nguCanh) {
     }
     const thuLai = async () => { await napDuLieu(); veLai(); };
 
+    // Đang gõ thì vẽ lại vẫn để con trỏ đúng chỗ cũ, không nhảy về nút.
+    const oCu = document.activeElement;
+    const dangGo = oCu && cho.contains(oCu) && oCu.matches('[data-o-them]')
+      ? [oCu.selectionStart, oCu.selectionEnd] : null;
     cho.replaceChildren(h('div', { class: 'ds-lich' },
       h('section', { class: 'the ds-the-lich' },
         h('div', { class: 'ds-dau-lich' },
@@ -612,10 +651,9 @@ export async function ve(cho, nguCanh) {
           ? h('div', { class: 'ds-ds-viec' }, viecNgay.map((m) => hangMuc(m)))
           : dangTaiKhoang ? h('p', { class: 'chu-phu' }, 'Đang tải…')
             : (loiSuKien || loiNhac) ? null
-              : h('p', { class: 'chu-phu' }, nguonSuKien && ngayChon > congNgay(homNay(), tranXem)
-                ? `Ngày này chưa có nhắc việc. Lịch sự kiện chỉ xem trước được ${tranXem} ngày.`
-                : 'Ngày này chưa có việc nào.'),
-        coModelNha && nguonNhac
+              : h('p', { class: 'chu-phu' }, thieuNgay ? 'Ngày này chưa có nhắc việc.' : 'Ngày này chưa có việc nào.'),
+        thieuNgay ? h('p', { class: 'chu-phu' }, thieuNgay) : null,
+        modelNha && nguonNhac
           ? h('div', { class: 'ds-them-cau' }, oThem, nutGui, nutDung, dap) : null),
       h('aside', { class: 'ds-cot-phai-lich' },
         h('section', { class: 'the ds-the-phai' },
@@ -625,14 +663,16 @@ export async function ve(cho, nguCanh) {
               h('div', { class: 'chu-phu ds-ngay-sap-toi' }, ngayChu(m.ma)), hangMuc(m, true))))
             : dangTaiKhoang ? h('p', { class: 'chu-phu' }, 'Đang tải…')
               : (loiSuKien || loiNhac) ? null
-                : h('p', { class: 'chu-phu' }, 'Chưa có việc nào trong 31 ngày tới.')),
+                : h('p', { class: 'chu-phu' }, thieuSapToi ? 'Chưa thấy việc nào.' : 'Chưa có việc nào trong 31 ngày tới.'),
+          thieuSapToi ? h('p', { class: 'chu-phu' }, thieuSapToi) : null),
         h('section', { class: 'the ds-the-phai' },
           h('h2', {}, 'Nhắc lặp lại'),
           lapLai.length
             ? h('div', { class: 'ds-ds-viec' }, lapLai.map((m) => hangMuc(m, true)))
             : dangTaiKhoang ? h('p', { class: 'chu-phu' }, 'Đang tải…')
               : loiNhac ? null : h('p', { class: 'chu-phu' }, 'Chưa có nhắc lặp lại.')))));
-    if (chonLai) requestAnimationFrame(() => cho.querySelector(chonLai)?.focus());
+    if (dangGo && oThem.isConnected) { oThem.focus({ preventScroll: true }); oThem.setSelectionRange(...dangGo); }
+    else if (chonLai) requestAnimationFrame(() => cho.querySelector(chonLai)?.focus());
   }
 
   async function khoiTao() {

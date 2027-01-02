@@ -64,10 +64,17 @@ type BanLui = (Option<Value>, Value);
 /// Vị trí bản đang lùi, để nhận ra lệnh đã làm xong sau khi hết giờ chờ.
 type SoLui = (Vec<BanLui>, Option<usize>);
 /// Mỗi khu vực một dòng JSON `["tên khu", ["entity_id", …]]`; rồi mỗi máy an ninh (hay bình nóng lạnh, van) một dòng
-/// `["entity_id", …]` gồm mọi thực thể của máy đó, một dòng `{"an": […]}` gồm các thực thể bị ẩn, và một dòng `true` ở cuối để biết đã đọc hết. Mẫu cố định, không ghép chữ từ ngoài vào.
+/// `["entity_id", …]` gồm mọi thực thể của máy đó, một dòng `{"cam": […]}` gồm mọi thực thể chung máy với camera,
+/// một dòng `{"nguoi": […]}` gồm mọi thực thể chung máy với điện thoại (`device_tracker` có `source_type` là `gps`),
+/// một dòng `{"an": […]}` gồm các thực thể bị ẩn, và một dòng `true` ở cuối để biết đã đọc hết. Mẫu cố định, không ghép chữ từ ngoài vào.
 const MAU_KHU: &str = "{% for a in areas() %}{{ [area_name(a), area_entities(a) | list] | to_json }}\n{% endfor %}\
 {% for m in ['camera', 'alarm_control_panel', 'lock', 'water_heater', 'valve'] %}{% for s in states[m] %}{% set d = device_id(s.entity_id) %}\
 {% if d %}{{ device_entities(d) | list | to_json }}\n{% endif %}{% endfor %}{% endfor %}\
+{% set ns = namespace(ds=[]) %}{% for s in states.camera %}{% set d = device_id(s.entity_id) %}\
+{% if d %}{% set ns.ds = ns.ds + (device_entities(d) | list) %}{% endif %}{% endfor %}{{ {'cam': ns.ds} | to_json }}\n\
+{% set ns = namespace(ds=[]) %}{% for s in states.device_tracker %}{% if state_attr(s.entity_id, 'source_type') == 'gps' %}\
+{% set d = device_id(s.entity_id) %}{% if d %}{% set ns.ds = ns.ds + (device_entities(d) | list) %}{% endif %}{% endif %}{% endfor %}\
+{{ {'nguoi': ns.ds} | to_json }}\n\
 {{ {'an': states | map(attribute='entity_id') | select('is_hidden_entity') | list} | to_json }}\ntrue\n";
 /// Tích hợp phát YouTube/Zing trong Home Assistant (kho TriTue2011/youtube) và mẫu lấy mã cấu hình của nó.
 const TICH_HOP_NHAC: &str = "tritue_youtube_player";
@@ -877,12 +884,12 @@ impl HomeAssistant {
             kq => {
                 let loi = kq.map_or_else(|_| "quá 3 giây".to_string(), |r| r.err().unwrap_or_default());
                 tracing::warn!(loi = %loi, "home-assistant: không lấy được khu vực và danh sách máy an ninh");
-                (dem.as_ref().map(|d| (*d.1).clone()).unwrap_or_default(), DEM_KHU_KHI_LOI)
+                (dem.as_ref().map(|d| Nha { cu: true, ..(*d.1).clone() }).unwrap_or_default(), DEM_KHU_KHI_LOI)
             }
         };
         match lo.unwrap_or_else(|_| Err("quá 3 giây".into())) {
             Ok((lo, vat_ly)) => {
-                ds.lo = lo;
+                ds.lo = lo_da_doc(lo);
                 // Sổ hỏng/quá hạn: giữ bảng vật lý đọc lần trước.
                 ds.vat_ly = vat_ly.unwrap_or_else(|| dem.as_ref().map(|d| d.1.vat_ly.clone()).unwrap_or_default());
             }
@@ -992,7 +999,7 @@ impl HomeAssistant {
             })
             .collect();
         let mut ra = json!({
-            "lo_dien": (!nha.lo.is_empty()).then(|| nha.lo.contains(eid)),
+            "lo_dien": (!nha.lo.is_empty()).then(|| !eid.is_empty() && nha.lo.contains(eid)),
             "id": format!("{}.{eid}", self.tien_to),
             "ten": ten.unwrap_or_else(|| sach(eid, 100)),
             "loai": mien,
@@ -1008,6 +1015,12 @@ impl HomeAssistant {
         });
         if let Some(ma) = nha.vat_ly.get(eid) {
             ra["ma_vat_ly"] = json!(ma);
+        }
+        // Người thắng camera: cảm biến của điện thoại lộ vị trí, thói quen.
+        if nha.la_cua_nguoi(mien, eid) {
+            ra["cung_may"] = json!("nguoi");
+        } else if mien != "camera" && nha.cam.contains(eid) {
+            ra["cung_may"] = json!("camera");
         }
         ra
     }
@@ -1515,33 +1528,22 @@ impl HomeAssistant {
         let khong_co = "Không thấy automation có mã này.";
         match (eid, viec) {
             (DOC_AUTOMATION, "xem_automation") => {
-                let (_, ds) = self.doc_states(true).await?;
-                // Trần tính sau khi lọc miền cần dùng: nhóm điều khiển được và automation.
-                let so_can_dung = ds.iter().filter(|s| {
-                    s["entity_id"].as_str().and_then(|e| e.split_once('.')).is_some_and(|(mien, _)| {
-                        mien == "automation" || self.nhom.iter().any(|n| n == mien)
-                    })
-                }).take(SO_THUC_THE_TOI_DA + 1).count();
-                if so_can_dung > SO_THUC_THE_TOI_DA {
-                    return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
-                }
-                let danh_sach: Vec<Value> = ds.iter().filter_map(|s| {
-                    let ma = s["entity_id"].as_str()?.strip_prefix("automation.")?;
-                    let a = &s["attributes"];
-                    Some(json!({
-                        "ten": sach(a["friendly_name"].as_str().unwrap_or(ma), 100),
-                        "id": a["id"].as_str(), "trang_thai": sach(s["state"].as_str().unwrap_or("unknown"), 30),
-                    }))
-                }).take(SO_THUC_THE_TOI_DA + 1).collect();
-                if danh_sach.len() > SO_THUC_THE_TOI_DA {
-                    return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
-                }
-                let mut ra = json!({"ok": true, "danh_sach": danh_sach});
+                // Xem theo mã đọc thẳng cấu hình của mã đó, không qua danh sách nên không vướng trần thực thể.
                 if let Some(id) = id {
-                    ra["id"] = json!(id);
-                    ra["cau_hinh"] = self.doc_automation(id).await?.ok_or(khong_co)?;
+                    let cau_hinh = self.doc_automation(id).await?.ok_or(khong_co)?;
+                    // Danh sách chỉ là phần phụ: dưới trần giữ nguyên như cũ, vượt trần lọc đúng mã này,
+                    // không đọc được trạng thái thì để rỗng chứ không làm hỏng lệnh xem cấu hình.
+                    let danh_sach = match self.doc_states(true).await {
+                        Ok((_, ds)) => danh_sach_automation(&ds, &self.nhom, None)
+                            .or_else(|_| danh_sach_automation(&ds, &self.nhom, Some(id)))
+                            .unwrap_or_default(),
+                        Err(_) => Vec::new(),
+                    };
+                    return Ok(json!({"ok": true, "danh_sach": danh_sach, "id": id, "cau_hinh": cau_hinh}));
                 }
-                Ok(ra)
+                let (_, ds) = self.doc_states(true).await?;
+                let danh_sach = danh_sach_automation(&ds, &self.nhom, None)?;
+                Ok(json!({"ok": true, "danh_sach": danh_sach}))
             }
             (DOC_AUTOMATION, "soan_automation") => {
                 let cu = match id {
@@ -1799,6 +1801,43 @@ impl Loa for HomeAssistant {
     }
 }
 
+/// Danh sách automation trả ra. Trần chỉ áp cho danh sách; xem một automation theo mã thì lọc đúng mã đó,
+/// nhà có quá trần thực thể vẫn xem được.
+fn danh_sach_automation(ds: &[Value], nhom: &[String], id: Option<&str>) -> Result<Vec<Value>, String> {
+    if id.is_none() {
+        // Trần tính sau khi lọc miền cần dùng: nhóm điều khiển được và automation.
+        let so_can_dung = ds.iter().filter(|s| {
+            s["entity_id"].as_str().and_then(|e| e.split_once('.')).is_some_and(|(mien, _)| {
+                mien == "automation" || nhom.iter().any(|n| n == mien)
+            })
+        }).take(SO_THUC_THE_TOI_DA + 1).count();
+        if so_can_dung > SO_THUC_THE_TOI_DA {
+            return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
+        }
+    }
+    let danh_sach: Vec<Value> = ds.iter().filter_map(|s| {
+        let ma = s["entity_id"].as_str()?.strip_prefix("automation.")?;
+        let a = &s["attributes"];
+        Some(json!({
+            "ten": sach(a["friendly_name"].as_str().unwrap_or(ma), 100),
+            "id": a["id"].as_str(), "trang_thai": sach(s["state"].as_str().unwrap_or("unknown"), 30),
+        }))
+    }).filter(|a| id.is_none_or(|id| a["id"].as_str() == Some(id))).take(SO_THUC_THE_TOI_DA + 1).collect();
+    if id.is_none() && danh_sach.len() > SO_THUC_THE_TOI_DA {
+        return Err(format!("Danh sách Home Assistant vượt giới hạn {SO_THUC_THE_TOI_DA} thực thể."));
+    }
+    Ok(danh_sach)
+}
+
+/// Đọc thành công mà không mục nào lộ diện thì ghi dấu mã rỗng (mã thực thể thật không bao giờ rỗng):
+/// tập rỗng trần nghĩa là chưa đọc được lần nào, còn tập có dấu nghĩa là rỗng thật nên mọi mục đều không lộ diện.
+fn lo_da_doc(mut lo: HashSet<String>) -> HashSet<String> {
+    if lo.is_empty() {
+        lo.insert(String::new());
+    }
+    lo
+}
+
 fn chon_trinh_phat(tho: &[u8]) -> Result<String, String> {
     let mut ds = serde_json::from_slice::<Vec<String>>(tho).unwrap_or_default();
     if ds.len() > 1 {
@@ -1809,11 +1848,37 @@ fn chon_trinh_phat(tho: &[u8]) -> Result<String, String> {
 
 #[cfg(test)]
 #[test]
+fn lo_rong_that_khac_chua_doc_duoc() {
+    // Chưa đọc được: tập rỗng trần, `mo_ta` trả null và `khong_lo_dien` không ẩn mục nào theo danh sách này.
+    assert!(HashSet::<String>::new().is_empty());
+    // Đọc thành công rỗng thật: có dấu đã đọc, không chứa mã thật nào nên mọi mục là không lộ diện.
+    let rong_that = lo_da_doc(HashSet::new());
+    assert!(!rong_that.is_empty());
+    assert!(!rong_that.contains("light.thu"));
+    // Đọc thành công có mục: giữ nguyên, không thêm dấu.
+    let co_muc = lo_da_doc(HashSet::from(["light.thu".to_string()]));
+    assert_eq!(co_muc, HashSet::from(["light.thu".to_string()]));
+}
+
+#[cfg(test)]
+#[test]
 fn khong_tu_chon_cau_hinh_phat_nhac_dau_tien() {
     assert_eq!(chon_trinh_phat(br#"["thu_a"]"#).expect("một cấu hình"), "thu_a");
     for ds in [br#"["thu_a","thu_b"]"#, br#"["thu_b","thu_a"]"#] {
         assert!(chon_trinh_phat(ds).expect_err("phải chọn cấu hình").contains("cần chọn"));
     }
+}
+
+#[cfg(test)]
+#[test]
+fn xem_automation_theo_ma_khong_bi_tran_danh_sach() {
+    let mut ds = vec![json!({"entity_id": "light.den", "state": "on", "attributes": {}}); SO_THUC_THE_TOI_DA + 1];
+    ds.push(json!({"entity_id": "automation.chao", "state": "on", "attributes": {"id": "chao1", "friendly_name": "Chào"}}));
+    let nhom = vec!["light".to_string()];
+    assert!(danh_sach_automation(&ds, &nhom, None).is_err(), "danh sách vẫn bị trần");
+    let mot = danh_sach_automation(&ds, &nhom, Some("chao1")).expect("xem theo mã không bị trần");
+    assert_eq!(mot.len(), 1);
+    assert_eq!(mot[0]["id"], "chao1");
 }
 
 fn kem_cach(mut than: Value, cach: &CachPhat) -> Value {
@@ -1832,6 +1897,10 @@ struct Nha {
     khu: HashMap<String, String>,
     /// Mọi thực thể nằm chung máy với camera, báo động, khoá, bình nóng lạnh hay van.
     an_ninh: HashSet<String>,
+    /// Mọi thực thể nằm chung máy với một camera.
+    cam: HashSet<String>,
+    /// Mọi thực thể nằm chung máy với một điện thoại (`device_tracker` GPS).
+    nguoi: HashSet<String>,
     /// Thực thể Home Assistant đánh dấu ẩn: công tắc đã được bọc thành «đèn» (một bóng đèn, hai mục cùng tên), hàng trăm mục gửi tin.
     an: HashSet<String>,
     /// Thực thể lộ diện. Trống là chưa biết: để lõi theo mặc định từng loại.
@@ -1840,9 +1909,16 @@ struct Nha {
     vat_ly: HashMap<String, String>,
     /// Đã đọc trọn khu vực, máy an ninh và mục ẩn ít nhất một lần.
     ro: bool,
+    /// Lượt đọc mới nhất hỏng, đang dùng bản cũ: mục thêm sau bản đó chưa biết thuộc máy nào.
+    cu: bool,
 }
 
 impl Nha {
+    /// Chủ của mục là điện thoại của một người, hoặc chưa biết chắc (chưa đọc được, hay đang dùng bản cũ).
+    fn la_cua_nguoi(&self, mien: &str, eid: &str) -> bool {
+        self.nguoi.contains(eid) || ((!self.ro || (self.cu && !self.cam.contains(eid))) && matches!(mien, "sensor" | "binary_sensor" | "switch"))
+    }
+
     /// Công tắc «ghi hình» của camera trông y như công tắc đèn; chỉ biết nó thuộc camera nhờ hỏi chung máy với ai. Chưa hỏi được thì
     /// coi mọi công tắc là nguy hiểm.
     fn la_an_ninh(&self, mien: &str, eid: &str) -> bool {
@@ -1860,11 +1936,35 @@ fn doc_khu(van_ban: &str) -> Nha {
             ra.an_ninh.extend(ds);
         } else if let Ok(mut m) = serde_json::from_str::<HashMap<String, HashSet<String>>>(dong) {
             ra.an.extend(m.remove("an").unwrap_or_default());
+            ra.cam.extend(m.remove("cam").unwrap_or_default());
+            ra.nguoi.extend(m.remove("nguoi").unwrap_or_default());
         } else if dong.trim() == "true" {
             ra.ro = true;
         }
     }
     ra
+}
+
+#[cfg(test)]
+mod thu_mau_khu {
+    use super::{MAU_KHU, Nha};
+
+    #[test]
+    fn dang_dung_ban_cu_thi_muc_la_dong_thanh_cua_nguoi() {
+        let moi = Nha { ro: true, ..Nha::default() };
+        assert!(!moi.la_cua_nguoi("sensor", "sensor.moi"));
+        let cu = Nha { cu: true, ..moi };
+        assert!(cu.la_cua_nguoi("sensor", "sensor.moi") && !cu.la_cua_nguoi("light", "light.den"));
+    }
+
+    /// `device_tracker` của bộ định tuyến không phải điện thoại: chỉ GPS mới tính là người, kẻo tivi chung máy bị đóng oan.
+    #[test]
+    fn device_tracker_phai_la_gps() {
+        assert!(MAU_KHU.contains("states.device_tracker"), "{MAU_KHU}");
+        assert!(MAU_KHU.contains("state_attr(s.entity_id, 'source_type') == 'gps'"), "{MAU_KHU}");
+        assert!(MAU_KHU.contains("{'cam':"), "{MAU_KHU}");
+        assert!(MAU_KHU.contains("{'nguoi':"), "{MAU_KHU}");
+    }
 }
 
 /// Trạng thái có nghĩa: thiết bị còn nối và đã báo giá trị.
@@ -2061,11 +2161,48 @@ mod kiem_doc_lai {
             .collect();
         let app = Router::new().route("/api/states", get(move || async move { Json(ds) }));
         let ha = nha_gia_kiem_loa(app).await;
-        for ts in [json!({}), json!({"id": "thu_5000"})] {
-            let loi = ha.automation(DOC_AUTOMATION, "xem_automation", ts.as_object().expect("tham số"))
-                .await.expect_err("không trả danh sách thiếu");
-            assert_eq!(loi, "Danh sách Home Assistant vượt giới hạn 5000 thực thể.");
-        }
+        let loi = ha.automation(DOC_AUTOMATION, "xem_automation", &Map::new())
+            .await.expect_err("không trả danh sách thiếu");
+        assert_eq!(loi, "Danh sách Home Assistant vượt giới hạn 5000 thực thể.");
+
+        // Xem theo mã đọc thẳng cấu hình của mã đó: instance này không có /api/states.
+        let app = Router::new().route("/api/config/automation/config/thu_5000", get(|| async {
+            Json(json!({
+                "alias": "Thu 5000", "mode": "single",
+                "triggers": [], "conditions": [], "actions": [],
+            }))
+        }));
+        let ha = nha_gia_kiem_loa(app).await;
+        let ts = json!({"id": "thu_5000"});
+        let ra = ha.automation(DOC_AUTOMATION, "xem_automation", ts.as_object().expect("tham số"))
+            .await.expect("đọc thẳng cấu hình theo mã");
+        assert_eq!(ra["danh_sach"], json!([]));
+        assert_eq!(ra["id"], "thu_5000");
+        assert_eq!(ra["cau_hinh"]["alias"], "Thu 5000");
+    }
+
+    #[tokio::test]
+    async fn xem_automation_theo_ma_nha_qua_tran_van_co_muc_trong_danh_sach() {
+        let ds: Vec<Value> = (0..5_001)
+            .map(|i| json!({
+                "entity_id": format!("automation.thu_{i}"), "state": "on",
+                "attributes": {"id": format!("thu_{i}"), "friendly_name": format!("Thu {i}")}
+            }))
+            .collect();
+        let app = Router::new()
+            .route("/api/states", get(move || async move { Json(ds) }))
+            .route("/api/config/automation/config/thu_5000", get(|| async {
+                Json(json!({
+                    "alias": "Thu 5000", "mode": "single",
+                    "triggers": [], "conditions": [], "actions": [],
+                }))
+            }));
+        let ha = nha_gia_kiem_loa(app).await;
+        let ts = json!({"id": "thu_5000"});
+        let ra = ha.automation(DOC_AUTOMATION, "xem_automation", ts.as_object().expect("tham số"))
+            .await.expect("xem theo mã khi nhà quá trần");
+        assert_eq!(ra["cau_hinh"]["alias"], "Thu 5000");
+        assert_eq!(ra["danh_sach"], json!([{"id": "thu_5000", "ten": "Thu 5000", "trang_thai": "on"}]));
     }
 
     #[tokio::test]

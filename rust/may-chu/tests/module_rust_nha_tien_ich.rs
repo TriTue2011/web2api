@@ -725,8 +725,8 @@ async fn hang_doi_day_bao_loi_va_khong_mat_tin_dau() {
 }
 
 #[tokio::test]
-async fn hang_doi_day_tu_choi_tin_khan_cap_va_giu_nguyen_thu_tu() {
-    if !tran_tin_cao("hang_doi_day_tu_choi_tin_khan_cap_va_giu_nguyen_thu_tu") {
+async fn hang_doi_day_tu_choi_tin_thuong_nhung_nhan_tin_khan_cap() {
+    if !tran_tin_cao("hang_doi_day_tu_choi_tin_thuong_nhung_nhan_tin_khan_cap") {
         return;
     }
     let tam = Tam::tao(&["nha-tien-ich"]);
@@ -735,24 +735,27 @@ async fn hang_doi_day_tu_choi_tin_khan_cap_va_giu_nguyen_thu_tu() {
     let (_, truoc) = lam(&st, "canh_bao", "lich_su", json!({})).await;
     let (_, dang_bao) = lam(&st, "canh_bao", "dang_bao", json!({})).await;
     assert!(truoc["lich_su"].as_array().is_some_and(|ds| ds.len() == 50 && ds.iter().all(|t| t["cho_gui"] == true)));
-    let tin = json!({"thiet_bi": "Bếp", "loai": "khói", "muc_do": "khan_cap", "noi_dung": "Có khói"});
-    let (ma, v) = lam(&st, "canh_bao", "gui", tin.clone()).await;
+    // Tin thường không được đẩy tin đã hẹn gửi: từ chối, không đổi gì.
+    let thuong = json!({"thiet_bi": "Bếp", "loai": "quạt", "muc_do": "thap", "noi_dung": "Quạt bụi"});
+    let (ma, v) = lam(&st, "canh_bao", "gui", thuong).await;
     assert!(ma == 502 && v.to_string().contains("đã đầy"), "{ma}: {v}");
     assert_eq!(lam(&st, "canh_bao", "lich_su", json!({})).await.1, truoc);
     assert_eq!(lam(&st, "canh_bao", "dang_bao", json!({})).await.1, dang_bao);
+    // Báo khói thì phải vào được dù kênh đang hỏng: tin thường cũ nhất nhường chỗ, tin khẩn cũ giữ nguyên.
+    let khoi = |loai: &str, chu: &str| json!({"thiet_bi": "Bếp", "loai": loai, "muc_do": "khan_cap", "noi_dung": chu});
+    let (ma, v) = lam(&st, "canh_bao", "gui", khoi("khói", "Có khói")).await;
+    assert!(!v.to_string().contains("đã đầy"), "{ma}: {v}");
     assert!(kenh.tin.lock().expect("khoá").is_empty());
 
-    let (_, v) = lam(&st, "canh_bao", "het", json!({"thiet_bi": "Cảm biến", "loai": "thử 25"})).await;
-    assert_eq!(v["dang_bao_truoc_do"], true);
     kenh.hong.store(false, Ordering::SeqCst);
-    assert_eq!(lam(&st, "canh_bao", "gui", tin).await.1["trang_thai"], "da_gui");
+    assert_eq!(lam(&st, "canh_bao", "gui", khoi("lửa", "Có lửa")).await.1["trang_thai"], "da_gui");
     let ds = kenh.tin.lock().expect("khoá");
     assert_eq!(ds.len(), 50);
-    for (vi_tri, i) in (0..50).filter(|i| *i != 25).enumerate() {
+    for (vi_tri, i) in (0..50).filter(|i| ![1, 2].contains(i)).enumerate() {
         let dau = if i == 0 { "🚨" } else { "ℹ️" };
         assert_eq!(ds[vi_tri].split(" (tin lúc ").next().unwrap(), format!("{dau} Cảm biến: Tin {i}"));
     }
-    assert_eq!(ds[49].split(" (tin lúc ").next().unwrap(), "🚨 Bếp: Có khói");
+    assert!(ds[48].starts_with("🚨 Bếp: Có khói") && ds[49].starts_with("🚨 Bếp: Có lửa"), "{} | {}", ds[48], ds[49]);
 }
 
 #[tokio::test]
