@@ -279,7 +279,8 @@ impl GiaCa {
         let duoi = sau.split("</table>").nth(1).unwrap_or("").split("<table").next().unwrap_or("");
         let luc = duoi.split_once("Cập nhật lúc").and_then(|(_, s)| {
             let s = bo_the(&s.chars().take(40).collect::<String>());
-            let mau = regex::Regex::new(r"\d{2}/\d{2}/\d{4} \d{2}:\d{2}").ok()?;
+            // Chỉ chữ số ASCII: chữ số Unicode nhiều byte làm lệch các lát cắt giờ ở dưới.
+            let mau = regex::Regex::new(r"[0-9]{2}/[0-9]{2}/[0-9]{4} [0-9]{2}:[0-9]{2}").ok()?;
             mau.find(&s).map(|m| m.as_str().to_string())
         }).ok_or("Không đọc được thời điểm cập nhật giá vàng.")?;
         if !duoi.contains("ĐVT 1 = 1.000 VNĐ") {
@@ -386,5 +387,30 @@ impl GiaCa {
             ra["xang"] = json!(hang_xang);
         }
         Ok(ra)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn gio_vang_chu_so_unicode_khong_lam_hong_luot() {
+        use axum::{Router, routing::get};
+        let may = tokio::net::TcpListener::bind(("localhost", 0)).await.expect("máy giả");
+        let goc = format!("http://{}", may.local_addr().expect("địa chỉ máy giả"));
+        let app = Router::new().route("/", get(|| async {
+            "<table class=\"bd_price_home\"><tr><td>Vàng thử</td><td>9999</td><td>10.000</td><td>10.100</td></tr></table>\
+             <p>Cập nhật lúc ٠٢/٠١/٢٠٢٦ ١٨:٣٠ 02/01/2026 18:30 ĐVT 1 = 1.000 VNĐ</p>"
+        }));
+        let viec = tokio::spawn(async move { axum::serve(may, app).await.expect("phục vụ máy giả") });
+        let gia = GiaCa {
+            loopback: true, vcb: String::new(), er: String::new(), btmc: goc, webgia: String::new(),
+            dem: Mutex::new(Vec::new()), khoa_tai: tokio::sync::Mutex::new(()),
+        };
+        let v = gia.vang(true).await.expect("giá vàng");
+        viec.abort();
+        assert_eq!(v["luc_cap_nhat"], "02/01/2026 18:30");
+        assert_eq!(v["hang"][0]["luc"], "2026-01-02T18:30:00+07:00");
     }
 }

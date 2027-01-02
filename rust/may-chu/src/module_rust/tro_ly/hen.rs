@@ -11,7 +11,7 @@ use serde_json::{Map, Value};
 use super::giao_thuc::ta_trang_thai;
 use super::kho::{CHUA_GUI, Giao, Hen, KHONG_CHAC, Kho, Tin};
 use super::doc_lai::DocLai;
-use super::{Kq, NHA, TroLy, ViecRo, ket_qua_ngoai, loi_ngoai};
+use super::{Kq, ModuleDuoc, NHA, TroLy, ViecRo, ket_qua_ngoai, loi_ngoai};
 use crate::module_rust::cong_nha::CongNha;
 use crate::module_rust::sach;
 use crate::quan_tri::gui_ra::LoiGui;
@@ -578,7 +578,7 @@ async fn cho_viec_do<F: std::future::Future<Output = String>>(dang: &mut Futures
 }
 
 /// Vai lúc tới giờ: người đặt trên web thì tra sổ tài khoản web, người đặt qua kênh thì tra sổ kênh.
-fn vai_hen(nha: &CongNha, module: &str, ma_nguoi: &str) -> Result<String, String> {
+pub(super) fn vai_hen(nha: &CongNha, module: &str, ma_nguoi: &str) -> Result<String, String> {
     if module == WEB { nha.vai_web(ma_nguoi) } else { nha.vai(module, ma_nguoi) }
 }
 
@@ -628,8 +628,14 @@ impl TroLy {
                 let vai = vai_hen(nha, module, ma_nguoi).map_err(|e| tracing::warn!(loi = %e, "tro-ly: chưa đọc được sổ kênh vào, nhắc để phút sau")).ok()?;
                 Some(self.nguoi(module, ma_nguoi, &vai).is_some_and(|ng| ng.khoa == nguoi))
             };
+            // Việc hẹn vẫn tới `lam_hen` khi đọc được sổ, để nơi đó dựng lại người và hồ sơ,
+            // không chạy khi mất quyền và báo người đặt một câu. Lời nhắc thuần chữ vẫn theo
+            // `quyen` ở trên: còn trong sổ mới gửi.
+            let doc_duoc_so = |module: &str, ma_nguoi: &str| {
+                vai_hen(nha, module, ma_nguoi).map_err(|e| tracing::warn!(loi = %e, "tro-ly: chưa đọc được sổ kênh vào, nhắc để phút sau")).ok().map(|_| true)
+            };
             let bay_gio = unix_now_secs();
-            let mut viec: Vec<Chay> = den_han(&self.kho, bay_gio, &mut ban, |h| quyen(&h.module, &h.ma_nguoi, &h.nguoi)).into_iter().map(|(h, id, tre)| Chay::Lam(h, id, tre)).collect();
+            let mut viec: Vec<Chay> = den_han(&self.kho, bay_gio, &mut ban, |h| doc_duoc_so(&h.module, &h.ma_nguoi)).into_iter().map(|(h, id, tre)| Chay::Lam(h, id, tre)).collect();
             viec.extend(luot_giao(&self.kho, bay_gio, &mut ban, |g| quyen(&g.module, &g.ma_nguoi, &g.nguoi)).into_iter().map(Chay::Gui));
             for v in viec {
                 dang.push(self.chay_hen(nha, v));
@@ -692,8 +698,14 @@ impl TroLy {
         if ng.vai == super::Vai::ChiXem {
             return format!("⏰ Chưa tra được «{}»: người chỉ được xem không tra theo hẹn", h.hoi);
         }
-        // Tới giờ dựng lại hồ sơ từ người và cài đặt lúc này, không dùng hồ sơ của lượt đặt hẹn.
-        let (chu, ghi) = super::HO_SO_LUOT.scope(self.ho_so_luot(&ng), async {
+        // Tới giờ dựng lại hồ sơ từ sổ lúc này, không dùng hồ sơ của lượt đặt hẹn. Mất quyền
+        // trò chuyện thì không gửi kết quả tra cứu, chỉ báo một câu và ghi nhật ký.
+        let ho_so = self.ho_so_luot(&ng);
+        if matches!(&ho_so.module, ModuleDuoc::TheoTab(q) if !q.contains_key("tro_ly.tro_chuyen")) {
+            tracing::warn!(nguoi = %h.nguoi, "tro-ly: việc hẹn tra không chạy vì quyền đã hết");
+            return format!("⏰ Việc hẹn «{}» không chạy vì quyền đã hết.", h.hoi);
+        }
+        let (chu, ghi) = super::HO_SO_LUOT.scope(ho_so, async {
             let muc = self.cac_muc(nha, &ng).await;
             let mut ghi = serde_json::json!({});
             let mut tep = Vec::new();
@@ -719,8 +731,18 @@ impl TroLy {
         let Some(ng) = self.nguoi(&h.module, &h.ma_nguoi, &vai).filter(|ng| ng.khoa == h.nguoi) else {
             return format!("⏰ Chưa làm được việc hẹn «{}»: người đặt không còn quyền", h.noi_dung);
         };
+        // Dựng lại hồ sơ từ sổ lúc tới giờ: mất quyền của đúng việc này thì không chạy,
+        // báo người đặt một câu và ghi nhật ký.
+        let ho_so = self.ho_so_luot(&ng);
+        if matches!(ho_so.module, ModuleDuoc::TheoTab(_))
+            && let Ok(Some(m)) = crate::quan_tri::thiet_bi::lay_mot_thuc_the(&nha.0, &ro.0).await
+            && !self.duoc_voi(&ho_so, &ng, &m, Some(&ro.1))
+        {
+            tracing::warn!(nguoi = %h.nguoi, viec = %ro.1, "tro-ly: việc hẹn không chạy vì quyền đã hết");
+            return format!("⏰ Việc hẹn «{}» không chạy vì quyền đã hết.", h.noi_dung);
+        }
         let (_, ngoai) = self.nhan(nha, &ro).await;
-        match super::HO_SO_LUOT.scope(self.ho_so_luot(&ng), self.lam(nha, &ng, &ro, &format!("(việc hẹn giờ) {}", h.noi_dung))).await {
+        match super::HO_SO_LUOT.scope(ho_so, self.lam(nha, &ng, &ro, &format!("(việc hẹn giờ) {}", h.noi_dung))).await {
             Kq::Xong(kq, None) => format!("⏰ Đã làm theo hẹn: {}{}", h.noi_dung, ket_qua_ngoai(&kq, ngoai)),
             Kq::Xong(_, Some(DocLai::VonThe)) => format!("⏰ Đã làm theo hẹn: {} (vốn đã như vậy)", h.noi_dung),
             Kq::Xong(_, Some(DocLai::NhuCu(cu))) => format!("⏰ Đã gửi lệnh theo hẹn «{}» nhưng đọc lại thì vẫn là «{}»", h.noi_dung, ta_trang_thai(&cu, 80)),

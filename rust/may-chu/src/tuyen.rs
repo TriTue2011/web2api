@@ -632,6 +632,10 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
     if let Some((m, model)) = crate::v1_model_module::tim(state, &snap, &danh_tinh, &than).await {
         return crate::v1_model_module::tra_loi(m, &model, &danh_tinh, &than, stream, giu, nhip).await;
     }
+    // Nhóm Phụ: mã nội bộ, không có trong sổ combo nên bước chọn model bên dưới không biết. `chay_combo` tự chặn người ngoài bằng 404.
+    if let Some(ten) = than["model"].as_str().and_then(|m| m.strip_prefix("combo/")).filter(|m| m.ends_with("#phu")).map(str::to_string) {
+        return crate::quan_tri::combo::chay_combo(state, &snap, &danh_tinh, &req_headers, than, stream, &ten, crate::quan_tri::combo::CHAT).await;
+    }
     let mut than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
         Ok(t) => t,
         Err(e) => return e.into_response(),

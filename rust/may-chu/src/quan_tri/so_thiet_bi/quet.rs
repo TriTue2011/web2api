@@ -26,6 +26,8 @@ const HOAN_DAU: Duration = Duration::from_secs(20);
 const HET_GIO_NGUON: Duration = Duration::from_secs(5);
 const DAI_TEN_TU_KHAI: usize = 40;
 const SO_MAY_MOI_TIN: usize = 10;
+/// Trần số đợt cảnh báo bão chờ gửi cho một đích; vượt trần thì gộp các đợt cũ nhất.
+const TOI_DA_DOT_BAO_CHO: usize = 5;
 
 fn chu_ky() -> Duration {
     let tho = std::env::var("WEB2API_CHU_KY_SO_THIET_BI_GIAY").unwrap_or_default();
@@ -70,17 +72,50 @@ pub async fn mot_chu_ky(state: &AppState) {
         return;
     }
     let thay = thu_gom(state).await;
-    let tin = match ghi_vao_so(state, &thay) {
-        Ok(so) => soan_tin(&so, |m, k| kiem_tra_dich_hop_le(state, m, k)),
+    let mut so = match ghi_vao_so(state, &thay) {
+        Ok(so) => so,
         Err(_) => return tracing::warn!("không ghi được sổ thiết bị"),
     };
-    let mut kq = Vec::new();
-    for t in tin {
-        let gui = gui_ra::gui_den_dich(state, &t.module, Some(&t.kenh_id), json!({"van_ban": t.chu}), "so_thiet_bi").await;
-        kq.push((t, gui.is_ok()));
-    }
-    if kq.iter().any(|(t, _)| t.bao || !t.mac.is_empty()) && ghi_ket_qua(state, &kq).is_err() {
-        tracing::warn!("không ghi được kết quả báo máy lạ");
+    // Đích sống lại thì gửi tiếp các đợt chờ của đích ấy ngay trong lượt này; đích còn lỗi thì chờ lượt sau.
+    let mut dich_hong: Vec<String> = Vec::new();
+    let mut da_gui: Vec<(String, Vec<String>)> = Vec::new();
+    loop {
+        let tin: Vec<Tin> = soan_tin(&so, |m, k| kiem_tra_dich_hop_le(state, m, k)).into_iter()
+            .filter(|t| {
+                let khoa = khoa_dich(&t.module, &t.kenh_id);
+                !dich_hong.contains(&khoa) && !(t.bao && da_gui.contains(&(khoa, t.mac.clone())))
+            })
+            .collect();
+        if tin.is_empty() {
+            break;
+        }
+        let mut kq = Vec::new();
+        for t in tin {
+            let gui = gui_ra::gui_den_dich(state, &t.module, Some(&t.kenh_id), json!({"van_ban": t.chu}), "so_thiet_bi").await;
+            kq.push((t, gui.is_ok()));
+        }
+        let co_bao_xong = kq.iter().any(|(t, xong)| t.bao && *xong);
+        for (t, xong) in &kq {
+            if t.bao {
+                let khoa = khoa_dich(&t.module, &t.kenh_id);
+                if *xong {
+                    da_gui.push((khoa, t.mac.clone()));
+                } else {
+                    dich_hong.push(khoa);
+                }
+            }
+        }
+        if kq.iter().any(|(t, _)| t.bao || !t.mac.is_empty()) && ghi_ket_qua(state, &kq).is_err() {
+            tracing::warn!("không ghi được kết quả báo máy lạ");
+            break;
+        }
+        if !co_bao_xong {
+            break;
+        }
+        match doc_so_raw(state) {
+            Ok(moi) => so = moi,
+            Err(_) => break,
+        }
     }
 }
 
@@ -164,6 +199,7 @@ fn ghi_vao_so(state: &AppState, thay: &ThayDuoc) -> Result<Value, LoiApi> {
                 } else {
                     muc["sau"] = Value::Array(vec![dot]);
                 }
+                gop_dot_bao_cho(muc);
             }
         }
         let cau = format!("Phát hiện bão thiết bị ({} máy mới). Tạm dừng báo tự động.", moi.len());
@@ -171,6 +207,31 @@ fn ghi_vao_so(state: &AppState, thay: &ThayDuoc) -> Result<Value, LoiApi> {
     }
     ghi_so_raw(state, &so)?;
     Ok(so)
+}
+
+/// Vượt trần đợt chờ thì gộp các đợt cũ nhất vào đợt đầu: tin đầu nêu tổng số máy, không mất máy nào.
+fn gop_dot_bao_cho(muc: &mut Value) {
+    chuan_hoa_bao_cho(muc);
+    let Some(mut sau) = muc.get_mut("sau").and_then(Value::as_array_mut).map(std::mem::take) else {
+        return;
+    };
+    while sau.len() + 1 > TOI_DA_DOT_BAO_CHO {
+        let dot = sau.remove(0);
+        match (muc["mac"].as_array_mut(), dot["mac"].as_array()) {
+            (Some(mac), Some(them)) => mac.extend(them.iter().cloned()),
+            _ => {
+                sau.insert(0, dot);
+                break;
+            }
+        }
+    }
+    if sau.is_empty() {
+        if let Some(o) = muc.as_object_mut() {
+            o.remove("sau");
+        }
+    } else {
+        muc["sau"] = Value::Array(sau);
+    }
 }
 
 /// Sổ cũ lưu thẳng mảng MAC, chưa đếm lần lỗi.
@@ -298,6 +359,7 @@ fn ghi_ket_qua(state: &AppState, kq: &[(Tin, bool)]) -> Result<(), LoiApi> {
                     if !sau.is_empty() {
                         muc["sau"] = Value::Array(sau);
                     }
+                    gop_dot_bao_cho(muc);
                 } else {
                     cho.remove(&khoa);
                 }
@@ -306,6 +368,7 @@ fn ghi_ket_qua(state: &AppState, kq: &[(Tin, bool)]) -> Result<(), LoiApi> {
             } else {
                 let lan = muc["lan_loi"].as_u64().unwrap_or(0).saturating_add(1);
                 muc["lan_loi"] = json!(lan);
+                gop_dot_bao_cho(muc);
                 if lan == TOI_DA_THU_LAI_BAO {
                     ghi_nhat_ky(state, "canh_bao", &format!("Không gửi được cảnh báo bão thiết bị sau {TOI_DA_THU_LAI_BAO} lần, sẽ tiếp tục thử lại"),
                         BTreeMap::new());
@@ -530,6 +593,44 @@ mod tests {
         let kq: Vec<_> = lai.into_iter().map(|t| (t, true)).collect();
         ghi_ket_qua(&state, &kq).unwrap();
         assert!(luot_sau(&state).is_empty());
+    }
+
+    #[tokio::test]
+    async fn bao_cho_co_tran_gop_dot_cu_va_gui_het_khi_song_lai() {
+        let (_tam, state) = so_thu();
+        tao_bao(&state);
+        for dau in [7_u8, 13, 19, 25, 31, 37, 43] {
+            let may = (dau..dau + 6).map(|i| {
+                let mac = format!("02:00:00:00:00:{i:02x}");
+                (mac, May { ten_tu_khai: None, nguon: "nguon-thu".into(), ip: None, ngau_nhien: true })
+            }).collect();
+            ghi_vao_so(&state, &ThayDuoc { may, nguon: Vec::new() }).unwrap();
+        }
+        // Trần 5 đợt chờ một đích; các đợt cũ nhất gộp vào đợt đầu, tổng số máy giữ nguyên.
+        let so = doc_so_raw(&state).unwrap();
+        let cho = &so["bao_cho"]["gui-thu|mot"];
+        let sau = cho["sau"].as_array().expect("đợt sau");
+        assert!(sau.len() + 1 <= 5, "{cho}");
+        let tong: usize = cho["mac"].as_array().unwrap().len()
+            + sau.iter().map(|d| d["mac"].as_array().unwrap().len()).sum::<usize>();
+        assert_eq!(tong, 48);
+        assert_eq!(cho["mac"].as_array().unwrap().len(), 24);
+        let tin = luot_sau(&state);
+        assert!(tin.iter().all(|t| t.chu.starts_with("Cảnh báo: 24 máy mới")),
+            "{:?}", tin.iter().map(|t| &t.chu).collect::<Vec<_>>());
+        // Đích sống lại: gửi nối tiếp trong cùng một lượt thì hết phần chờ trong tối đa trần đợt.
+        let mut luot = 0;
+        loop {
+            let tin = luot_sau(&state);
+            if tin.is_empty() {
+                break;
+            }
+            luot += 1;
+            assert!(luot <= 5);
+            let kq: Vec<_> = tin.into_iter().map(|t| (t, true)).collect();
+            ghi_ket_qua(&state, &kq).unwrap();
+        }
+        assert_eq!(doc_so_raw(&state).unwrap()["bao_cho"], json!({}));
     }
 
     #[tokio::test]

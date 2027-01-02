@@ -129,6 +129,8 @@ pub struct MucCombo {
     pub mo_ta: String,
     pub kha_nang: Vec<String>,
     pub buoc: Vec<BuocCombo>,
+    /// Nhóm Phụ của combo Chính phụ; rỗng là combo Bình đẳng.
+    pub phu: Vec<BuocCombo>,
     /// Có thì đây là combo code: `buoc` là người viết, các vị trí còn lại ở đây.
     pub nhom: Option<NhomCode>,
 }
@@ -1705,6 +1707,13 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
             if buoc.is_empty() {
                 continue;
             }
+            let phu: Vec<BuocCombo> = muc
+                .get("phu")
+                .and_then(|v| v.as_array())
+                .into_iter()
+                .flatten()
+                .filter_map(|b| Some(BuocCombo { model: b.get("model")?.as_str()?.to_string(), bat: b.get("bat").and_then(|v| v.as_bool()).unwrap_or(true) }))
+                .collect();
             let kha_nang = {
                 let ds = mang_chuoi(muc.get("kha_nang"));
                 if ds.is_empty() {
@@ -1725,6 +1734,7 @@ pub fn nap_snapshot_va_model(data_dir: &Path) -> ThongTinSnapshot {
                     mo_ta,
                     kha_nang,
                     buoc,
+                    phu,
                     nhom: NhomCode::doc(muc.get("nhom")),
                 },
             );

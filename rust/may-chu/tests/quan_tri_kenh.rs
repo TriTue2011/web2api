@@ -147,7 +147,10 @@ async fn tai_khoan_thuong_403_ca_bon_duong() {
         "/api/dang-nhap",
         "",
         "",
-        json!({"ten_dang_nhap": "khach-gia", "mat_khau": mat_khau_moi}),
+        json!({
+            "mat_khau": mat_khau_moi,
+            "ten_dang_nhap": "khach-gia",
+        }),
     )
     .await;
     assert_eq!(ma, 200, "{j}");

@@ -492,7 +492,7 @@ export async function ve(cho, nguCanh) {
           }, 'Hôm nay')),
         h('div', { class: 'ds-luoi-thang' }, oNgay),
         ...[loiSuKien, loiNhac].filter(Boolean).map((e) => baoLoi(e, async () => {
-          await napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]); veThang();
+          await napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]); veThang(); veLai();
         })),
         ...[thieuSuKien(dau, congNgay(`${themThang(thangVe, 1)}-01`, -1))].filter(Boolean)
           .map((chu) => h('p', { class: 'chu-phu' }, chu)));

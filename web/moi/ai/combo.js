@@ -145,6 +145,25 @@ function dayVai(combo, tong, ba) {
   return day;
 }
 
+// Thẻ Chính phụ: hai nhóm có nhãn, dùng lại hàng biểu tượng của Bình đẳng.
+function dayChinhPhu(combo, tong, ba) {
+  const day = h('span', { class: 'ai-cb-day-vai' });
+  const phu = (combo.phu || []).map((b) => tinhBuoc(
+    typeof b === 'string' ? { model: b, bat: true } : b, null, ba, null));
+  for (const [ten, ds, uuTien] of [
+    ['Chính', tong.buoc, tong.uuTien],
+    ['Phụ', phu, null],
+  ]) {
+    day.append(h('span', {
+      class: 'ai-cb-vai',
+      title: `${ten}: ${ds.map((b) => b.model).join(', ')}`,
+    },
+    h('span', { class: 'chu-phu' }, ten),
+    dayHang(ds, uuTien)));
+  }
+  return day;
+}
+
 export function ve(cho, nguCanh) {
   const doi = vongDoi(nguCanh);
   let combos = [];
@@ -176,6 +195,7 @@ export function ve(cho, nguCanh) {
       combo.mo_ta,
       ...combo.kha_nang,
       ...tong.buoc.map((b) => `${b.ten} ${b.model}`),
+      ...(combo.phu || []).map((b) => (typeof b === 'string' ? b : b.model)),
       ...(combo.nhom
         ? cacVai.flatMap((v) => combo.nhom[v.ma] || [])
         : []),
@@ -197,7 +217,9 @@ export function ve(cho, nguCanh) {
           bao ? h('span', { class: 'chu-loi' }, bao) : null),
         phai: combo.nhom
           ? dayVai(combo, tong, ba)
-          : dayHang(tong.buoc, tong.uuTien),
+          : combo.phu?.length
+            ? dayChinhPhu(combo, tong, ba)
+            : dayHang(tong.buoc, tong.uuTien),
         bam: () => {
           const hienTai = combos.find((c) => c.ten === ten);
           if (hienTai) sua(hienTai);

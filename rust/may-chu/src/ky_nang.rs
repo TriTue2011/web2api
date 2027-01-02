@@ -943,7 +943,7 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
         }
     });
     // Hoàn tác không được thì giữ bản sao lại để còn cứu.
-    if kq.is_ok() || fs::read(&p).ok() == fs::read(&sao_luu).ok() {
+    if kq.is_ok() || fs::read(&p).ok().is_some_and(|nay| fs::read(&sao_luu).is_ok_and(|cu| cu == nay)) {
         let _ = fs::remove_file(&sao_luu);
     }
     if let Err(e) = kq {

@@ -500,7 +500,11 @@ fn che_chu_co_data(s: &str, bang: &mut Bang) -> String {
         let dai = sau.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_')).count();
         // «10.0.0.27», «0901234567»: chữ thường mượn đầu `data:`. Dữ liệu thật không dính tiếp dấu câu rồi chữ, và không chỉ toàn số.
         let mut ke = sau[dai..].chars();
-        let dinh_tiep = matches!(ke.next(), Some('@' | '.' | ':' | '%')) && ke.next().is_some_and(char::is_alphanumeric);
+        let dinh_tiep = match ke.next() {
+            Some('@') => true,
+            Some('.' | ':' | '%') => ke.next().is_some_and(char::is_alphanumeric),
+            _ => false,
+        };
         if dai == 0 || dinh_tiep || sau[..dai].bytes().all(|b| b.is_ascii_digit()) {
             // Không phải dữ liệu base64 thật: che cả đoạn như chữ thường.
             ra.push_str(&bang.che_giai_ma(con));
