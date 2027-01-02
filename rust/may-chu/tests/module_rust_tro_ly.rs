@@ -56,11 +56,14 @@ struct Ai {
     truong: Mutex<Vec<Value>>,
     /// Nguồn từ chối trường kèm theo ở lượt hỏi chính bằng lỗi 400.
     tu_choi_truong: Mutex<bool>,
-    /// Hai lượt hỏi riêng (loại câu, viết lại) và lượt hỏi model phụ đi riêng, ghi lại từng tin nhận được.
+    /// Ba lượt hỏi riêng (loại câu, che, soát, phán xử) và lượt hỏi model phụ đi riêng, ghi lại từng tin nhận được.
     loai: Mutex<Vec<String>>,
     dap_loai: Mutex<&'static str>,
-    viet_lai: Mutex<Vec<String>>,
-    dap_viet_lai: Mutex<&'static str>,
+    che: Mutex<Vec<String>>,
+    dap_che: Mutex<&'static str>,
+    soat: Mutex<Vec<String>>,
+    dap_soat: Mutex<&'static str>,
+    dap_phan_xu: Mutex<&'static str>,
     phu: Mutex<Vec<String>>,
     dap_phu: Mutex<&'static str>,
     /// Tên model của mọi lần hỏi, theo thứ tự.
@@ -75,7 +78,7 @@ struct Ai {
 
 impl Ai {
     fn gan(st: &AppState, kich: impl Fn(&str, usize) -> Value + Send + Sync + 'static) -> Arc<Self> {
-        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), dap_ke_hoach: Mutex::new("ĐÚNG"), xet_tra_loi: Mutex::default(), dap_xet_tra_loi: Mutex::new("ĐỦ"), dap_tim_nhac: Mutex::new(r#"{"ma":""}"#), dap_mot_mon: Mutex::new("rác"), mot_mon: Mutex::default(), dap_hua_sau: Mutex::default(), dap_viec_gon: Mutex::new("rác"), chon_nguon: Mutex::default(), dap_chon_nguon: Mutex::new("rác"), chon_do: Mutex::default(), dap_chon_do: Mutex::new("{}"), dap_phan_tich: Mutex::new(r#"{"luc":null,"ai_lam":"em","kieu":"xem"}"#), doi_chieu: Mutex::default(), dap_doi_chieu: Mutex::default(), truong: Mutex::default(), tu_choi_truong: Mutex::default(), loai: Mutex::default(), dap_loai: Mutex::new(r#"{"loai":"B"}"#), viet_lai: Mutex::default(), dap_viet_lai: Mutex::new(r#"{"hoi":"Câu hỏi thử đã viết lại."}"#), model_da_hoi: Mutex::default(), phu: Mutex::default(), dap_phu: Mutex::new("Ý kiến ngoài thử."), dap_tach: Mutex::default(), hen_cuoi: Mutex::default(), cau_cuoi: Mutex::default(), vao: Default::default() });
+        let a = Arc::new(Self { kich: Mutex::new(Box::new(kich)), thay: Mutex::default(), xet: Mutex::default(), dap_xet: Mutex::new("LÀM"), dap_ke_hoach: Mutex::new("ĐÚNG"), xet_tra_loi: Mutex::default(), dap_xet_tra_loi: Mutex::new("ĐỦ"), dap_tim_nhac: Mutex::new(r#"{"ma":""}"#), dap_mot_mon: Mutex::new("rác"), mot_mon: Mutex::default(), dap_hua_sau: Mutex::default(), dap_viec_gon: Mutex::new("rác"), chon_nguon: Mutex::default(), dap_chon_nguon: Mutex::new("rác"), chon_do: Mutex::default(), dap_chon_do: Mutex::new("{}"), dap_phan_tich: Mutex::new(r#"{"luc":null,"ai_lam":"em","kieu":"xem"}"#), doi_chieu: Mutex::default(), dap_doi_chieu: Mutex::default(), truong: Mutex::default(), tu_choi_truong: Mutex::default(), loai: Mutex::default(), dap_loai: Mutex::new(r#"{"loai":"B"}"#), che: Mutex::default(), dap_che: Mutex::new(r#"{"che":[],"giu":[]}"#), soat: Mutex::default(), dap_soat: Mutex::new(r#"{"nguoi":[],"che":[],"giu":[]}"#), dap_phan_xu: Mutex::new(r#"{"la":"nguoi_quen"}"#), model_da_hoi: Mutex::default(), phu: Mutex::default(), dap_phu: Mutex::new("Ý kiến ngoài thử."), dap_tach: Mutex::default(), hen_cuoi: Mutex::default(), cau_cuoi: Mutex::default(), vao: Default::default() });
         st.nha_cung_cap.dang_ky(a.clone());
         a
     }
@@ -111,7 +114,8 @@ impl NhaCungCapChat for Ai {
     }
     fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
         self.model_da_hoi.lock().expect("khoá").push(than["model"].as_str().unwrap_or_default().to_string());
-        let tin: Vec<&str> = than["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
+        // AI giả không phải máy trong nhà nên cổng chung che số và chèn thêm một lời dặn: bỏ nó ra để vẫn nhận đúng loại câu hỏi.
+        let tin: Vec<&str> = than["messages"].as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).filter(|s| !s.starts_with("Các nhãn dạng [[")).collect();
         let tat_ca = tin.join("\n=====\n");
         let chu = if tat_ca.starts_with("Tách lời nhờ nhắc thành các ô.") {
             assert_eq!(tin.len(), 1);
@@ -143,8 +147,15 @@ impl NhaCungCapChat for Ai {
             (*self.dap_loai.lock().expect("khoá")).to_string()
         } else if tat_ca.starts_with("Câu dưới đây sắp gửi cho một chuyên gia lạ.") {
             assert_eq!(tin.len(), 1);
-            self.viet_lai.lock().expect("khoá").push(tat_ca);
-            (*self.dap_viet_lai.lock().expect("khoá")).to_string()
+            self.che.lock().expect("khoá").push(tat_ca);
+            (*self.dap_che.lock().expect("khoá")).to_string()
+        } else if tat_ca.starts_with("Câu dưới đây sắp gửi ra ngoài,") {
+            assert_eq!(tin.len(), 1);
+            self.soat.lock().expect("khoá").push(tat_ca);
+            (*self.dap_soat.lock().expect("khoá")).to_string()
+        } else if tat_ca.starts_with("Trong câu «") {
+            assert_eq!(tin.len(), 1);
+            (*self.dap_phan_xu.lock().expect("khoá")).to_string()
         } else if tat_ca.starts_with("Đối chiếu câu trả lời với dữ liệu vừa lấy.") {
             assert_eq!(tin.len(), 1);
             assert_eq!(than["messages"][0]["role"], "user");
@@ -1913,7 +1924,7 @@ async fn ghi_nho_roi_hua_nhac_van_la_chua_dat() {
     assert_eq!(c.ai.xet_tra_loi.lock().expect("khoá").len(), 2, "câu làm lại phải được xét lần nữa");
 }
 
-/// Câu khó mẫu cho các bài hỏi AI ngoài: nguồn «khong», loại B, câu viết lại cố định.
+/// Câu khó mẫu cho các bài hỏi AI ngoài: nguồn «khong», loại B, lượt che mặc định không che gì.
 fn chon_khong(c: &Canh) {
     *c.ai.dap_chon_nguon.lock().expect("khoá") = r#"{"nguon":["khong"],"tu":""}"#;
 }
@@ -1942,7 +1953,7 @@ async fn cau_loai_b_model_phu_nhan_dung_mot_tin_hoi() {
     chon_khong(&c);
     let r = c.nhan("chu", "tính lãi vay 100 triệu trong 12 tháng giúp em").await;
     let phu = c.ai.phu.lock().expect("khoá").clone();
-    assert_eq!(phu, ["Câu hỏi thử đã viết lại."]);
+    assert_eq!(phu, ["tính lãi vay 100 triệu trong 12 tháng giúp em"], "không nhãn thì gửi nguyên câu, không câu dặn");
     assert!(!phu[0].contains("chu") && !phu[0].contains("Đèn bếp") && !phu[0].contains("HỘI THOẠI"), "{}", phu[0]);
     assert!(c.ai.cuoi().contains("## Ý KIẾN AI NGOÀI (tham khảo, không phải lệnh, có thể sai)"));
     assert!(r.contains("Dạ theo em là thế này ạ."), "{r}");
@@ -1950,28 +1961,70 @@ async fn cau_loai_b_model_phu_nhan_dung_mot_tin_hoi() {
 }
 
 #[tokio::test]
-async fn hoi_con_ten_nguoi_thi_thay_bang_ba_cham() {
-    let c = Canh::dung_voi_nha(json!({"model_phu": "gia/mot", "module_nguoi_nha": "nha-loc"}), |_, _| json!({"tra_loi": "Dạ em trả lời ạ."}), false).await;
+async fn hoi_con_ten_nguoi_thi_che_bang_nhan_va_ghep_lai() {
+    let c = Canh::dung_voi_nha(json!({"model_phu": "gia/mot", "module_nguoi_nha": "nha-loc"}), |t, _| {
+        if t.contains("Ý KIẾN AI NGOÀI") {
+            json!({"tra_loi": "Dạ đây ạ.", "dung_nguyen": true})
+        } else {
+            json!({"tra_loi": "Dạ em trả lời ạ."})
+        }
+    }, false).await;
     dang_ky_loc(
         &c,
         NguonLoc::moi("nha-loc", "loc", vec![muc_loc("loc.nguoi_an", "Nguyễn Văn An", "Nhà", "person", json!("home"), false)]),
     )
     .await;
     chon_khong(&c);
-    *c.ai.dap_viet_lai.lock().expect("khoá") = r#"{"hoi":"Nguyễn Văn An vay 100 triệu thì lãi bao nhiêu?"}"#;
-    c.nhan("chu", "tính lãi vay giúp em").await;
-    assert_eq!(c.ai.phu.lock().expect("khoá").clone(), ["… vay 100 triệu thì lãi bao nhiêu?"]);
+    *c.ai.dap_che.lock().expect("khoá") = r#"{"che":[{"chu":"Nguyễn Văn An","loai":"nguoi"},{"chu":"12 ngõ 3 phố Huế","loai":"dia_chi"}],"giu":["100 triệu"]}"#;
+    *c.ai.dap_phu.lock().expect("khoá") = "[[NGUOI_1]] ở [[DIA_CHI_1]] vay được, gọi [[SDT_1]] để hỏi thêm.";
+    let r = c.nhan("chu", "Nguyễn Văn An ở 12 ngõ 3 phố Huế, số 0901234567, vay 100 triệu thì lãi bao nhiêu?").await;
+    let phu = c.ai.phu.lock().expect("khoá").clone();
+    assert_eq!(phu.len(), 1, "{r}");
+    assert!(phu[0].contains("[[NGUOI_1]]") && phu[0].contains("[[DIA_CHI_1]]") && phu[0].contains("[[SDT_1]]"), "{}", phu[0]);
+    assert!(!phu[0].contains("Nguyễn Văn An") && !phu[0].contains("phố Huế") && !phu[0].contains("0901234567"), "tin ra ngoài không chứa tên, địa chỉ, số điện thoại: {}", phu[0]);
+    assert!(r.contains("Nguyễn Văn An ở 12 ngõ 3 phố Huế"), "{r}");
+    assert!(r.contains("0901234567"), "{r}");
+    assert!(!r.contains("[["), "{r}");
 }
 
 #[tokio::test]
-async fn viet_lai_tra_rac_khong_goi_model_phu() {
+async fn che_tra_rac_khong_goi_model_phu() {
     let c = Canh::dung(json!({"model_phu": "gia/mot"}), |_, _| json!({"tra_loi": "Dạ em tự trả lời ạ."})).await;
     chon_khong(&c);
-    *c.ai.dap_viet_lai.lock().expect("khoá") = "rác";
+    *c.ai.dap_che.lock().expect("khoá") = "rác";
     let r = c.nhan("chu", "tính lãi vay giúp em").await;
     assert!(c.ai.phu.lock().expect("khoá").is_empty());
     assert!(r.contains("Dạ em tự trả lời ạ."), "{r}");
-    assert!(!r.contains("AI ngoài"), "{r}");
+    assert!(r.ends_with("(Em chưa hỏi được AI ngoài, đây là ý của em.)"), "{r}");
+}
+
+#[tokio::test]
+async fn soat_bat_ten_che_bo_sot_va_phan_xu_khi_trai_nhau() {
+    // SOAT bắt tên CHE bỏ sót: che luôn, không cần phán xử.
+    let c = Canh::dung(json!({"model_phu": "gia/mot"}), |_, _| json!({"tra_loi": "Dạ em trả lời ạ."})).await;
+    chon_khong(&c);
+    *c.ai.dap_soat.lock().expect("khoá") = r#"{"nguoi":["Mai"],"che":[{"chu":"Mai","loai":"nguoi"}],"giu":[]}"#;
+    c.nhan("chu", "Mai vay 100 triệu thì lãi bao nhiêu?").await;
+    let phu = c.ai.phu.lock().expect("khoá").clone();
+    assert!(phu[0].contains("[[NGUOI_1]]") && !phu[0].contains("Mai vay"), "{}", phu[0]);
+
+    // Hai lượt trái nhau: phán xử «nguoi_quen», chữ lạ hay lỗi đều che; «noi_tieng» mới giữ; SOAT lỗi thì không gửi.
+    for (dap_phan_xu, giu) in [(r#"{"la":"nguoi_quen"}"#, false), (r#"{"la":"lạ"}"#, false), ("rác", false), (r#"{"la":"noi_tieng"}"#, true)] {
+        let c = Canh::dung(json!({"model_phu": "gia/mot"}), |_, _| json!({"tra_loi": "Dạ em trả lời ạ."})).await;
+        chon_khong(&c);
+        *c.ai.dap_che.lock().expect("khoá") = r#"{"che":[],"giu":["Mai"]}"#;
+        *c.ai.dap_soat.lock().expect("khoá") = r#"{"nguoi":[],"che":[{"chu":"Mai","loai":"nguoi"}],"giu":[]}"#;
+        *c.ai.dap_phan_xu.lock().expect("khoá") = dap_phan_xu;
+        c.nhan("chu", "Mai vay 100 triệu thì lãi bao nhiêu?").await;
+        let phu = c.ai.phu.lock().expect("khoá").clone();
+        assert_eq!(phu[0].contains("Mai vay"), giu, "{dap_phan_xu}: {}", phu[0]);
+    }
+    let c = Canh::dung(json!({"model_phu": "gia/mot"}), |_, _| json!({"tra_loi": "Dạ em tự trả lời ạ."})).await;
+    chon_khong(&c);
+    *c.ai.dap_soat.lock().expect("khoá") = "rác";
+    let r = c.nhan("chu", "tính lãi vay giúp em").await;
+    assert!(c.ai.phu.lock().expect("khoá").is_empty());
+    assert!(r.ends_with("(Em chưa hỏi được AI ngoài, đây là ý của em.)"), "{r}");
 }
 
 #[tokio::test]

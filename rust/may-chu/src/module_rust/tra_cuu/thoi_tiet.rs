@@ -202,8 +202,8 @@ impl ThoiTiet {
             // Nơi mặc định thường là nơi ở: không đưa tên cho AI bên ngoài hay vào nhóm chat.
             (cho.ten, khac) = ("nơi mặc định".into(), Vec::new());
         }
-        // Cần dãy theo giờ thì xin thêm một ngày rồi cắt; phần theo ngày vẫn cắt đúng số ngày đã xin.
-        let ngay = if so_lieu && so_ngay < 16 { so_ngay + 1 } else { so_ngay }.to_string();
+        // Lượt đầu xin đúng số ngày người gọi xin; dãy theo giờ thiếu mốc thì xin bù ở dưới.
+        let ngay = so_ngay.to_string();
         let mut hoi_du_bao = vec![
             ("latitude", cho.vi_do.as_str()),
             ("longitude", cho.kinh_do.as_str()),
@@ -215,7 +215,34 @@ impl ThoiTiet {
         if so_lieu {
             hoi_du_bao.push(("hourly", "temperature_2m,weather_code,precipitation_probability"));
         }
-        let v = self.goi(&self.du_bao, "/v1/forecast", &hoi_du_bao).await?;
+        let mut v = self.goi(&self.du_bao, "/v1/forecast", &hoi_du_bao).await?;
+        if so_lieu && so_ngay < 16 {
+            // Chỉ xin bù khi nguồn có trả theo giờ nhưng từ giờ hiện tại chưa đủ 24 mốc;
+            // nguồn không trả theo giờ thì giữ nguyên, phần theo ngày vẫn đúng số ngày đã xin.
+            let moc = v["current"]["time"].as_str().and_then(|t| t.get(..13)).map(str::to_string);
+            let con_thieu = moc.as_deref().and_then(|moc| {
+                let ds = v["hourly"]["time"].as_array()?;
+                ds.iter().position(|t| t.as_str().is_some_and(|t| t.get(..13) == Some(moc)))
+                    .map(|dau| ds.len() - dau < 24)
+            }).unwrap_or(false);
+            if con_thieu {
+                let ngay_them = (so_ngay + 1).to_string();
+                let mut hoi_them = hoi_du_bao.clone();
+                for cap in &mut hoi_them {
+                    if cap.0 == "forecast_days" {
+                        cap.1 = ngay_them.as_str();
+                    }
+                }
+                // Lượt bù hỏng thì giữ dãy giờ của lượt đầu, không hỏng cả lượt xem.
+                if let Ok(v2) = self.goi(&self.du_bao, "/v1/forecast", &hoi_them).await
+                    && v2["hourly"]["time"].as_array().is_some_and(|a| {
+                        a.len() > v["hourly"]["time"].as_array().map_or(0, Vec::len)
+                    })
+                {
+                    v["hourly"] = v2["hourly"].clone();
+                }
+            }
+        }
         let (n, d) = (&v["current"], &v["daily"]);
         // Không đòi `snowfall_sum`: vắng thì coi như không tuyết, fixture cũ không có trường này.
         let du_mang = ["weather_code", "temperature_2m_max", "temperature_2m_min", "precipitation_sum", "precipitation_probability_max", "wind_gusts_10m_max"]

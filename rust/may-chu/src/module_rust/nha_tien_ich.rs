@@ -217,6 +217,23 @@ impl Kho {
         Ok(())
     }
 
+    /// Cảnh báo cao được bỏ tin thường cũ nhất để lấy chỗ; hàng toàn tin cao thì giữ luật cũ.
+    fn mo_cho(&mut self, muc: usize) -> Result<(), String> {
+        let can = (self.hang_doi.len() + 1).saturating_sub(HANG_DOI_TOI_DA);
+        if can == 0 {
+            return Ok(());
+        }
+        if muc < 2 || self.hang_doi.iter().filter(|t| t.muc < 2).count() < can {
+            return Err("Hàng đợi tin báo đã đầy.".into());
+        }
+        for _ in 0..can {
+            if let Some(i) = self.hang_doi.iter().position(|t| t.muc < 2) {
+                self.hang_doi.remove(i);
+            }
+        }
+        Ok(())
+    }
+
     fn xep(&mut self, van_ban: String, luc: i64, khoa: Option<String>, muc: usize) -> u64 {
         self.ma_tin += 1;
         let tin = TinDaXep { tin: Tin { luc, van_ban, khoa, muc }, ma: self.ma_tin, da_gui: false };
@@ -633,7 +650,7 @@ impl Than {
             if k.hang_doi.len() >= HANG_DOI_TOI_DA
                 && matches!(k.clone().bao(&thiet_bi, &loai, muc, &noi_dung, luc), Bao::Gui)
             {
-                k.du_cho(1)?;
+                k.mo_cho(muc)?;
             }
             let kq = k.bao(&thiet_bi, &loai, muc, &noi_dung, luc);
             let ma_tin = if matches!(kq, Bao::Gui) {
@@ -966,6 +983,24 @@ mod tests {
         assert_eq!(k.hang_doi.len(), HANG_DOI_TOI_DA);
         assert_eq!(k.hang_doi[0].van_ban, "tin 0");
         assert_eq!(k.so_tin_dien_cho(), 1);
+    }
+
+    #[test]
+    fn canh_bao_cao_bo_tin_thuong_cu_nhat_khi_hang_day() {
+        let mut k = Kho::default();
+        for i in 0..HANG_DOI_TOI_DA {
+            k.xep(format!("tin {i}"), i as i64, None, 1);
+        }
+        assert!(k.mo_cho(1).is_err(), "tin thường không được bỏ tin đã hẹn gửi");
+        k.mo_cho(2).expect("cảnh báo cao phải vào được");
+        assert_eq!(k.hang_doi.len(), HANG_DOI_TOI_DA - 1);
+        assert_eq!(k.hang_doi[0].van_ban, "tin 1", "bỏ tin thường cũ nhất");
+        let mut cao = Kho::default();
+        for i in 0..HANG_DOI_TOI_DA {
+            cao.xep(format!("cao {i}"), i as i64, None, 2);
+        }
+        assert!(cao.mo_cho(3).is_err(), "hàng toàn tin cao thì giữ luật cũ");
+        assert_eq!(cao.hang_doi.len(), HANG_DOI_TOI_DA);
     }
 
     #[test]

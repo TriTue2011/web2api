@@ -263,6 +263,9 @@ struct Tuya {
     dac_ta: Dem<String, Arc<DacTa>>,
     trang_thai: Dem<String, Value>,
     khoa_lan: Dem<String, String>,
+    /// DP 1 của thiết bị chỉ nối mạng nhà có phải kiểu đúng/sai không, nhớ riêng
+    /// vì đệm trạng thái bị xoá sau lệnh và bị ghi đè khi lần đọc hỏng.
+    dp1_dung_sai: Dem<String, bool>,
 }
 
 pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
@@ -348,6 +351,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         dac_ta: Dem::moi(),
         trang_thai: Dem::moi(),
         khoa_lan: Dem::moi(),
+        dp1_dung_sai: Dem::moi(),
     }))
 }
 
@@ -477,7 +481,21 @@ impl Tuya {
         if !self.dieu_khien || !tra_nganh(tb.nganh).1.ghi_duoc() {
             return Vec::new();
         }
-        tb.dac_ta.as_ref().map_or_else(Vec::new, |d| d.ghi.clone())
+        if let Some(d) = &tb.dac_ta {
+            return d.ghi.clone();
+        }
+        // Chỉ nối mạng nhà và cấu hình cũ không khai «diem»: lần đọc gần nhất thấy
+        // DP 1 là đúng/sai thì cho bật, tắt qua DP 1 như trước. Kiểu DP 1 nhớ riêng
+        // nên nút không mất khi đệm trạng thái bị xoá sau lệnh hay lần đọc hỏng.
+        if tb.may.is_none()
+            && tb.lan.is_some()
+            && (self.dp1_dung_sai.lay(&tb.ma.to_string(), Duration::MAX) == Some(true)
+                || self.trang_thai.lay(&tb.ma.to_string(), Duration::MAX)
+                    .is_some_and(|v| matches!(v["gia_tri"].as_str(), Some("on" | "off"))))
+        {
+            return vec![Diem { ma: "cong_tac".into(), kieu: "Boolean".into(), dp: Some("1".into()), ..Diem::default() }];
+        }
+        Vec::new()
     }
 
     async fn khoa_cua(&self, l: &ThietBiLan) -> Option<String> {
@@ -502,16 +520,16 @@ impl Tuya {
             }
             e.cau().to_string()
         })?;
-        let chinh = tb.dac_ta.as_ref().and_then(|d| {
-            d.doc.first().filter(|p| p.dp.is_some())
-                .or_else(|| d.doc.iter().find(|p| p.dp.as_ref().is_some_and(|dp| dps.contains_key(dp))))
-        });
+        let chinh = tb.dac_ta.as_ref().and_then(|d| diem_doc_co(d, |dp| dps.contains_key(dp)));
         if let Some(d) = chinh
             && let Some(dp) = &d.dp
         {
             return Ok(tot(d, dps.get(dp).ok_or("chưa rõ điểm trạng thái chính")?));
         }
         let tho = dps.get("1").ok_or("chưa rõ điểm trạng thái chính")?;
+        if tb.dac_ta.is_none() {
+            self.dp1_dung_sai.dat(tb.ma.to_string(), tho.is_boolean());
+        }
         if tb.may.is_some() && tb.dac_ta.is_none() && tho.is_number() {
             return Err("chưa lấy được đặc tả, chưa rõ hệ số số đo".into());
         }
@@ -663,8 +681,80 @@ impl Tuya {
     }
 }
 
+/// Điểm đầu tiên của đặc tả mà thiết bị thật sự trả về, để dùng đúng hệ số của điểm ấy.
+fn diem_doc_co<'a>(d: &'a DacTa, co: impl Fn(&str) -> bool) -> Option<&'a Diem> {
+    d.doc.iter().find(|p| p.dp.as_deref().is_some_and(|dp| co(dp)))
+}
+
 fn tot(d: &Diem, tho: &Value) -> Value {
     json!({"gia_tri": d.hien(tho), "don_vi": d.don_vi, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true})
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tuya_lan(nganh: &str) -> Tuya {
+        let mut lan = BTreeMap::new();
+        lan.insert("tb1".to_string(), ThietBiLan {
+            dia_chi: DiaChiLan { ma: "tb1".into(), ip: "10.0.0.2".parse().unwrap(), cong: 6668, ban_33: true },
+            ten: "Đèn giả".into(),
+            nganh: nganh.into(),
+            khoa: "khoa-gia".into(),
+            diem: None,
+        });
+        Tuya {
+            id: "tuya".into(),
+            tien_to: "tuya".into(),
+            may: None,
+            lan,
+            dieu_khien: true,
+            danh_sach: Arc::new(Dem::moi()),
+            luot_danh_sach: Arc::default(),
+            dac_ta: Dem::moi(),
+            trang_thai: Dem::moi(),
+            khoa_lan: Dem::moi(),
+            dp1_dung_sai: Dem::moi(),
+        }
+    }
+
+    #[test]
+    fn lan_khong_dac_ta_dp1_dung_sai_thi_co_nut_bat_tat() {
+        let t = tuya_lan("dj");
+        t.trang_thai.dat("tb1".into(), json!({"gia_tri": "on"}));
+        let tb = ThietBi { ma: "tb1", ten: "Đèn giả", nganh: "dj", may: None, lan: t.lan.get("tb1"), dac_ta: None };
+        let d = t.diem_ghi(&tb);
+        assert_eq!(d.len(), 1);
+        assert_eq!(d[0].dp.as_deref(), Some("1"));
+        assert_eq!(d[0].hanh_dong().iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["bat_cong_tac", "tat_cong_tac"]);
+        // Ngành nguy hiểm vẫn không có hành động, kể cả khi DP 1 là đúng/sai.
+        let khoa = tuya_lan("ms");
+        khoa.trang_thai.dat("tb1".into(), json!({"gia_tri": "off"}));
+        let tb = ThietBi { ma: "tb1", ten: "Khoá giả", nganh: "ms", may: None, lan: khoa.lan.get("tb1"), dac_ta: None };
+        assert!(khoa.diem_ghi(&tb).is_empty());
+    }
+
+    #[test]
+    fn lan_dp1_dung_sai_van_co_nut_sau_khi_xoa_dem_trang_thai() {
+        let t = tuya_lan("dj");
+        t.dp1_dung_sai.dat("tb1".into(), true);
+        // Sau lệnh đệm trạng thái bị xoá, lần đọc hỏng cũng ghi đè đệm.
+        t.trang_thai.dat("tb1".into(), json!({"gia_tri": null, "hop_le": false}));
+        let tb = ThietBi { ma: "tb1", ten: "Đèn giả", nganh: "dj", may: None, lan: t.lan.get("tb1"), dac_ta: None };
+        assert_eq!(t.diem_ghi(&tb).len(), 1, "nút bật tắt không mất khi đệm trạng thái bị xoá");
+        // DP 1 đổi sang kiểu khác thì thôi cho điều khiển qua DP 1.
+        t.dp1_dung_sai.dat("tb1".into(), false);
+        assert!(t.diem_ghi(&tb).is_empty());
+    }
+
+    #[test]
+    fn doc_lan_chon_diem_dau_tien_thiet_bi_co_tra() {
+        let diem = |ma: &str, dp: &str, he_so: i32| Diem { ma: ma.into(), kieu: "Integer".into(), dp: Some(dp.into()), he_so, ..Diem::default() };
+        let d = DacTa { ghi: Vec::new(), doc: vec![diem("a", "20", 1), diem("b", "22", 2)] };
+        let chon = diem_doc_co(&d, |dp| dp == "22").expect("điểm thiết bị có trả");
+        assert_eq!((chon.ma.as_str(), chon.he_so), ("b", 2));
+        assert_eq!(tot(chon, &json!(250))["gia_tri"], json!(2.5), "dùng hệ số của điểm đã chọn");
+    }
 }
 
 impl ModuleRust for Tuya {

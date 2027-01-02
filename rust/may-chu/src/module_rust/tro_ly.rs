@@ -264,8 +264,22 @@ fn cac_so(chu: &str) -> Vec<Vec<(f64, i32)>> {
     ra
 }
 
+/// Bậc của chữ đứng ngay sau một số («5 triệu», «1,5 tỷ», «200k»): số chữ số 0 nó thêm vào. Hệ đếm tiếng Việt chỉ có ba bậc này.
+fn bac_sau_so(k: &[char]) -> i32 {
+    let tu: String = k.iter().skip_while(|c| **c == ' ').take_while(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect();
+    match tu.as_str() {
+        "nghìn" | "ngàn" | "nghin" | "ngan" => 3,
+        // «200k» viết liền; «1200 K» là độ Kelvin.
+        "k" if k.first() != Some(&' ') => 3,
+        "triệu" | "trieu" | "tr" => 6,
+        "tỷ" | "tỉ" | "ty" | "ti" => 9,
+        _ => 0,
+    }
+}
+
 /// Các số trong một đoạn chữ, mỗi số kèm các CÁCH ĐỌC có thể (giá trị, số chữ số thập phân đã viết): «21,5» và «21.5» là một số;
-/// «1.200» có thể là 1,2 hoặc 1200 (dấu chấm hàng nghìn kiểu Việt) nên mang cả hai; «17:35», «25/12» tách thành từng số.
+/// «1.200» có thể là 1,2 hoặc 1200 (dấu chấm hàng nghìn kiểu Việt) nên mang cả hai; «5 triệu» mang cả 5 và 5000000; «17:35», «25/12»
+/// tách thành từng số.
 fn so_trong_chu(chu: &str) -> Vec<Vec<(f64, i32)>> {
     let k: Vec<char> = chu.chars().collect();
     let mut ra = Vec::new();
@@ -319,6 +333,12 @@ fn so_trong_chu(chu: &str) -> Vec<Vec<(f64, i32)>> {
         }
         if nhom.len() >= 2 && nhom[1..].iter().all(|g| g.len() == 3) && let Ok(n) = nhom.concat().parse() {
             cach.push((n, 0));
+        }
+        // Số chữ số lẻ cũng dời theo bậc: «10,1 triệu» viết tới hàng trăm nghìn, nên khớp 10138198.
+        let bac = bac_sau_so(&k[i..]);
+        if bac > 0 {
+            let lon: Vec<(f64, i32)> = cach.iter().map(|&(n, le): &(f64, i32)| ((n * 10f64.powi(bac + le)).round() / 10f64.powi(le), le - bac)).collect();
+            cach.extend(lon);
         }
         if !cach.is_empty() {
             ra.push(cach);
@@ -817,34 +837,301 @@ fn doc_khoa_chu(chu: &str, khoa: &str) -> Option<String> {
     Some(v.get(khoa)?.as_str()?.trim().to_string())
 }
 
-/// Soát câu sắp gửi ra ngoài: tên một mục người (`person`, `device_tracker`, từ hai chữ) còn sót thì thay cụm đó bằng
-/// «…». Tên thiết bị, cảm biến, công cụ không thay, nhiều cái tên rất chung, thay là hỏng câu hỏi.
-fn che_ten_nguoi(hoi: &str, muc: &[Map<String, Value>]) -> String {
-    let mut ra: String = unicode_normalization::UnicodeNormalization::nfc(hoi).collect();
-    for m in muc.iter().filter(|m| matches!(m.get("loai").and_then(Value::as_str), Some("person" | "device_tracker"))) {
-        let Some(ten) = m.get("ten").and_then(Value::as_str) else { continue };
-        let tu_ten = tach_tu_dau(ten);
-        if tu_ten.len() < 2 || !crate::so_chu::co_cum(&ra, &tu_ten) {
-            continue;
-        }
-        // Thay từng cụm khớp liên tiếp, quét lại sau mỗi lần thay vì vị trí đã dời. So cả cụm chứ không so từng từ cắt rời:
-        // «An» đứng một mình là chữ chưa rõ dấu, trong «Nguyễn Văn An» thì là chữ không dấu.
-        loop {
-            let mut cum: Vec<(usize, usize)> = Vec::new();
-            let mut dau_tu: Option<usize> = None;
-            for (i, c) in ra.char_indices().chain(std::iter::once((ra.len(), ' '))) {
-                if c.is_alphanumeric() {
-                    dau_tu.get_or_insert(i);
-                } else if let Some(dau) = dau_tu.take() {
-                    cum.push((dau, i));
-                }
-            }
-            let khop = cum.windows(tu_ten.len()).map(|w| (w[0].0, w[w.len() - 1].1)).find(|&(dau, cuoi)| crate::so_chu::co_cum(&ra[dau..cuoi], &tu_ten));
-            let Some((dau, cuoi)) = khop else { break };
-            ra.replace_range(dau..cuoi, "…");
+/// Các từ của một câu kèm vị trí byte: so cụm theo TỪ nguyên, không khớp chuỗi con.
+fn tu_cua_cau(cau: &str) -> Vec<(usize, usize)> {
+    let mut ra = Vec::new();
+    let mut dau: Option<usize> = None;
+    for (i, c) in cau.char_indices().chain(std::iter::once((cau.len(), ' '))) {
+        if c.is_alphanumeric() {
+            dau.get_or_insert(i);
+        } else if let Some(d) = dau.take() {
+            ra.push((d, i));
         }
     }
     ra
+}
+
+/// Khoá gộp nhãn: cùng chữ cái (kể cả mũ, móc, «đ») VÀ cùng thanh, không phân biệt hoa thường hay kiểu đặt dấu cũ/mới.
+/// «Hùng», «Hưng», «Hung» ra ba khoá khác nhau: gộp nhầm hai người là lỗi nặng.
+fn khoa_chu(chu: &str) -> String {
+    use unicode_normalization::UnicodeNormalization as _;
+    let (mut goc, mut thanh) = (String::new(), String::new());
+    for c in chu.to_lowercase().nfd() {
+        if matches!(c, '\u{0300}' | '\u{0301}' | '\u{0303}' | '\u{0309}' | '\u{0323}') {
+            thanh.push(c);
+        } else {
+            goc.push(c);
+        }
+    }
+    format!("{goc}|{thanh}")
+}
+
+/// Che các cụm riêng tư trong câu bằng nhãn `[[LOẠI_1]]`, trả câu đã che và bảng (nhãn, chữ thật đúng như người dùng gõ).
+/// Cụm AI liệt kê so CÓ DẤU theo từ nguyên; tên mục người trong `muc` (từ hai chữ) so bỏ dấu như cũ. Cụm không thấy trong
+/// câu, quá trần hay trùm cả câu thì `None`: không gửi gì ra ngoài.
+fn che_cau(cau: &str, cum: &[(String, String)], muc: &[Map<String, Value>]) -> Option<(String, Vec<(String, String)>)> {
+    if cau.contains("[[") {
+        return None;
+    }
+    let cau: String = unicode_normalization::UnicodeNormalization::nfc(cau).collect();
+    let cau = cau.as_str();
+    let tu = tu_cua_cau(cau);
+    let chu_tu: Vec<String> = tu.iter().map(|&(d, c)| cau[d..c].to_lowercase()).collect();
+    // (từ của cụm, nhãn loại, so bỏ dấu không, tên gốc để so bỏ dấu)
+    let mut ds: Vec<(Vec<String>, &'static str, bool, String)> = Vec::new();
+    for (chu, loai) in cum {
+        let nhan = match loai.as_str() {
+            "nguoi" => "NGUOI",
+            "dia_chi" => "DIA_CHI",
+            "to_chuc" => "TO_CHUC",
+            "so" => "SO",
+            "khac" => "KHAC",
+            _ => return None,
+        };
+        let chu: String = unicode_normalization::UnicodeNormalization::nfc(chu.trim()).collect();
+        let chu = chu.as_str();
+        if chu.is_empty() || chu.len() > if nhan == "NGUOI" { 64 } else { 256 } || chu.to_lowercase() == cau.trim().to_lowercase() {
+            return None;
+        }
+        let tu_cum: Vec<String> = tu_cua_cau(chu).iter().map(|&(d, c)| chu[d..c].to_lowercase()).collect();
+        if tu_cum.is_empty() {
+            return None;
+        }
+        if !ds.iter().any(|(t, n, bo, _)| *t == tu_cum && *n == nhan && !bo) {
+            ds.push((tu_cum, nhan, false, chu.to_string()));
+        }
+    }
+    for m in muc.iter().filter(|m| matches!(m.get("loai").and_then(Value::as_str), Some("person" | "device_tracker"))) {
+        let Some(ten) = m.get("ten").and_then(Value::as_str) else { continue };
+        // Tên lưu kiểu dấu rời mà để nguyên thì bị cắt từ ngay chỗ dấu, đếm dư từ rồi không khớp câu nào.
+        let ten: String = unicode_normalization::UnicodeNormalization::nfc(ten).collect();
+        let ten = ten.as_str();
+        let tu_ten = tach_tu_dau(ten);
+        if tu_ten.len() < 2 || !crate::so_chu::co_cum(cau, &tu_ten) {
+            continue;
+        }
+        if ten.len() > 64 {
+            return None;
+        }
+        let tu_cum: Vec<String> = tu_cua_cau(ten).iter().map(|&(d, c)| ten[d..c].to_lowercase()).collect();
+        ds.push((tu_cum, "NGUOI", true, ten.to_string()));
+    }
+    // Dãy từ 8 chữ số đọc bằng lời liền nhau là số điện thoại/tài khoản đọc cho máy nghe: luật máy, hệ chữ số đóng.
+    const SO_LOI: [&str; 15] = ["không", "một", "mốt", "hai", "ba", "bốn", "tư", "năm", "lăm", "sáu", "bảy", "bẩy", "tám", "chín", "linh"];
+    let mut cho: Vec<(usize, usize, &'static str)> = Vec::new();
+    let mut i = 0;
+    while i < chu_tu.len() {
+        if SO_LOI.contains(&chu_tu[i].as_str()) {
+            let dau = i;
+            while i < chu_tu.len() && SO_LOI.contains(&chu_tu[i].as_str()) {
+                i += 1;
+            }
+            if i - dau >= 8 {
+                cho.push((tu[dau].0, tu[i - 1].1, "SO"));
+            }
+        } else {
+            i += 1;
+        }
+    }
+    if ds.len() + cho.len() > 40 {
+        return None;
+    }
+    for (tu_cum, nhan, bo_dau, goc) in &ds {
+        let mut thay = false;
+        if tu_cum.len() <= tu.len() {
+            for w in 0..=tu.len() - tu_cum.len() {
+                let (dau, cuoi) = (tu[w].0, tu[w + tu_cum.len() - 1].1);
+                let khop = if *bo_dau {
+                    crate::so_chu::co_cum(&cau[dau..cuoi], &tach_tu_dau(goc))
+                } else {
+                    chu_tu[w..w + tu_cum.len()] == tu_cum[..]
+                };
+                if khop {
+                    thay = true;
+                    cho.push((dau, cuoi, nhan));
+                }
+            }
+        }
+        if !thay && !bo_dau {
+            return None;
+        }
+    }
+    let (dau_cau, cuoi_cau) = (cau.len() - cau.trim_start().len(), cau.trim_end().len());
+    // Cụm dài thay trước. Hai cụm đè lên nhau thì che cả đoạn chung: bỏ cụm ngắn là để sót phần thò ra ngoài.
+    cho.sort_by(|a, b| (b.1 - b.0).cmp(&(a.1 - a.0)).then(a.0.cmp(&b.0)));
+    let mut chon: Vec<(usize, usize, &'static str)> = Vec::new();
+    for mut c in cho {
+        while let Some(i) = chon.iter().position(|&(d, cuoi, _)| c.0 < cuoi && d < c.1) {
+            let cu = chon.swap_remove(i);
+            c = (c.0.min(cu.0), c.1.max(cu.1), cu.2);
+        }
+        chon.push(c);
+    }
+    if chon.iter().any(|&(d, c, _)| d <= dau_cau && c >= cuoi_cau) {
+        return None;
+    }
+    chon.sort_by_key(|c| c.0);
+    let mut dem: HashMap<&'static str, usize> = HashMap::new();
+    let mut da_cap: HashMap<(&'static str, String), String> = HashMap::new();
+    let mut bang: Vec<(String, String)> = Vec::new();
+    let (mut ra, mut truoc) = (String::new(), 0);
+    for (dau, cuoi, nhan) in chon {
+        let that = &cau[dau..cuoi];
+        let khoa = (nhan, khoa_chu(that));
+        let ten_nhan = da_cap.entry(khoa).or_insert_with(|| {
+            let so = dem.entry(nhan).or_default();
+            *so += 1;
+            format!("[[{nhan}_{so}]]")
+        }).clone();
+        if !bang.iter().any(|(n, _)| *n == ten_nhan) {
+            bang.push((ten_nhan.clone(), that.to_string()));
+        }
+        ra.push_str(&cau[truoc..dau]);
+        ra.push_str(&ten_nhan);
+        truoc = cuoi;
+    }
+    ra.push_str(&cau[truoc..]);
+    Some((ra, bang))
+}
+
+/// Đọc một nhãn ở đầu `chu` (kể cả dạng AI hay làm méo: khác hoa thường, một ngoặc, dấu cách hay `\_` thay gạch dưới).
+/// Trả (số byte đã ăn, nhãn chuẩn `[[LOẠI_1]]`); không phải nhãn thì `None`.
+fn doc_nhan(chu: &str) -> Option<(usize, String)> {
+    const LOAI: [&str; 16] = ["KHOA_RIENG", "DIA_CHI", "TO_CHUC", "MAT_KHAU", "NGUOI", "EMAIL", "VI_TRI", "KHAC", "THE", "CCCD", "SDT", "MAC", "IP", "SO", "KHOA", "RIENG"];
+    let b = chu.as_bytes();
+    if b.first() != Some(&b'[') {
+        return None;
+    }
+    let mut i = 1 + usize::from(b.get(1) == Some(&b'['));
+    let con = &chu[i..];
+    let mut loai: Option<&str> = None;
+    let mut an = 0;
+    for l in LOAI {
+        for dang in [l.to_string(), l.replace('_', " "), l.replace('_', "\\_")] {
+            if con.len() >= dang.len() && con.is_char_boundary(dang.len()) && con[..dang.len()].eq_ignore_ascii_case(&dang) && dang.len() > an {
+                loai = Some(l);
+                an = dang.len();
+            }
+        }
+    }
+    let loai = match loai {
+        Some(l) => l.to_string(),
+        None => {
+            // Nhãn lạ vẫn phải nhận ra để thay bằng «…», không để người dùng thấy nhãn trần.
+            let chu_cai: usize = con.bytes().take_while(u8::is_ascii_alphabetic).count();
+            if chu_cai == 0 {
+                return None;
+            }
+            an = chu_cai;
+            con[..chu_cai].to_uppercase()
+        }
+    };
+    i += an;
+    // Dấu ngăn giữa loại và số: gạch dưới, dấu cách, hoặc `\_`.
+    if chu[i..].starts_with("\\_") {
+        i += 2;
+    } else if matches!(b.get(i), Some(b'_' | b' ')) {
+        i += 1;
+    } else {
+        return None;
+    }
+    let dau_so = i;
+    while b.get(i).is_some_and(u8::is_ascii_digit) {
+        i += 1;
+    }
+    if i == dau_so || b.get(i) != Some(&b']') {
+        return None;
+    }
+    let so = &chu[dau_so..i];
+    i += 1 + usize::from(b.get(i + 1) == Some(&b']'));
+    Some((i, format!("[[{loai}_{so}]]")))
+}
+
+/// Chữ chỉ là tên một nhãn ĐÃ CẤP trong bảng, có ngoặc hay không: «[[NGUOI_1]]», «NGUOI_1». Chưa cấp thì là chữ của người dùng
+/// («ngo 45»), không được bỏ qua.
+fn la_ten_nhan(chu: &str, bang: &[(String, String)]) -> bool {
+    let tran = chu.trim().trim_matches(['[', ']']);
+    bang.iter().any(|(nhan, _)| nhan.trim_matches(['[', ']']) == tran)
+}
+
+/// Các đoạn là địa chỉ web: từ `//` (mọi giao thức, cả dạng không ghi giao thức) tới hết từ, và phần trong ngoặc của liên kết hay ảnh
+/// Markdown (`](…)`), kể cả địa chỉ tương đối.
+fn vung_dia_chi_web(chu: &str) -> Vec<(usize, usize)> {
+    let mut ra = Vec::new();
+    let mut tu = 0;
+    while let Some((p, dai)) = ["//", "]("].iter().filter_map(|m| Some((chu[tu..].find(m)?, m.len()))).min() {
+        let dau = tu + p + dai;
+        let cuoi = chu[dau..].find(|c: char| c.is_whitespace() || matches!(c, ')' | '>' | '"')).map_or(chu.len(), |q| dau + q);
+        ra.push((dau, cuoi));
+        tu = cuoi;
+    }
+    ra
+}
+
+/// Bỏ mọi nhãn nằm trong địa chỉ web, làm TRƯỚC khi điền bất cứ giá trị thật nào: nhãn số điện thoại hay email ở đó cũng là đường mang
+/// dữ liệu đi ra.
+fn bo_nhan_trong_web(chu: &str) -> String {
+    let (mut ra, mut truoc) = (String::new(), 0);
+    for (dau, cuoi) in vung_dia_chi_web(chu) {
+        ra.push_str(&chu[truoc..dau]);
+        ra.push_str(&ghep_lai(&chu[dau..cuoi], &[]));
+        truoc = cuoi;
+    }
+    ra + &chu[truoc..]
+}
+
+/// Ghép chữ thật lại vào câu trả lời trong MỘT lượt quét: giá trị vừa ghép không bị quét lại. Nhãn lạ và nhãn nằm trong
+/// địa chỉ web thành «…» (AI ngoài có thể cài đường dẫn mang tên thật đi ra).
+fn ghep_lai(tra_loi: &str, bang: &[(String, String)]) -> String {
+    let vung_url = vung_dia_chi_web(tra_loi);
+    let mut ra = String::new();
+    let mut i = 0;
+    while i < tra_loi.len() {
+        if tra_loi[i..].starts_with('[')
+            && let Some((an, nhan)) = doc_nhan(&tra_loi[i..])
+        {
+            let trong_url = vung_url.iter().any(|&(d, c)| i >= d && i < c);
+            match bang.iter().find(|(n, _)| *n == nhan) {
+                Some((_, that)) if !trong_url => ra.push_str(that),
+                // Một ngoặc mà không có trong bảng là chữ thường của câu trả lời («[RFC 7231]»), không phải nhãn.
+                None if !tra_loi[i..].starts_with("[[") => ra.push_str(&tra_loi[i..i + an]),
+                _ => ra.push('…'),
+            }
+            i += an;
+        } else {
+            let c = tra_loi[i..].chars().next().unwrap_or(' ');
+            ra.push(c);
+            i += c.len_utf8();
+        }
+    }
+    ra
+}
+
+/// Đọc kết quả lượt `CHE`/`SOAT`: phải đủ hai khoá `che` và `giu`, sai khuôn thì `None` để không gửi gì ra ngoài.
+fn doc_che(chu: &str) -> Option<(Vec<(String, String)>, Vec<String>)> {
+    let dau = chu.find('{')?;
+    let cuoi = chu.rfind('}')?;
+    let v: Value = serde_json::from_str(chu.get(dau..=cuoi)?).ok()?;
+    let mut cum: Vec<(String, String)> = Vec::new();
+    for o in v.get("che")?.as_array()? {
+        let chu_cum = o.get("chu")?.as_str()?.trim().to_string();
+        let loai = o.get("loai")?.as_str()?.trim().to_string();
+        if chu_cum.is_empty() || !matches!(loai.as_str(), "nguoi" | "dia_chi" | "to_chuc" | "so" | "khac") {
+            return None;
+        }
+        cum.push((chu_cum, loai));
+    }
+    // Lượt SOAT còn liệt kê riêng tên người ở khoá `nguoi`.
+    if let Some(ds) = v.get("nguoi") {
+        for ten in ds.as_array()? {
+            let ten = ten.as_str()?.trim().to_string();
+            if !ten.is_empty() {
+                cum.push((ten, "nguoi".to_string()));
+            }
+        }
+    }
+    let giu: Vec<String> = v.get("giu")?.as_array()?.iter().map(|g| g.as_str().map(|s| s.trim().to_string())).collect::<Option<Vec<_>>>()?;
+    Some((cum, giu))
 }
 
 #[cfg(test)]
@@ -863,17 +1150,71 @@ mod kiem_chon_nguon_thieu_dau {
         let muc = |ten: &str, loai: &str| json!({"ten": ten, "loai": loai}).as_object().cloned().expect("mục");
         let ds = [muc("Trần Văn An", "person"), muc("Đèn bếp", "light"), muc("An", "person")];
         for (vao, ra) in [
-            ("Trần Văn An vay tiền, nhờ Trần Văn An trả.", "… vay tiền, nhờ … trả."),
-            ("hỏi giúp tran van an vay tiền", "hỏi giúp … vay tiền"),
-            ("tran van an vay tien", "… vay tien"),
-            ("TRẦN VĂN AN, 40 tuổi", "…, 40 tuổi"),
+            ("Trần Văn An vay tiền, nhờ Trần Văn An trả.", "[[NGUOI_1]] vay tiền, nhờ [[NGUOI_1]] trả."),
+            ("hỏi giúp tran van an vay tiền", "hỏi giúp [[NGUOI_1]] vay tiền"),
+            ("tran van an vay tien", "[[NGUOI_1]] vay tien"),
+            ("TRẦN VĂN AN, 40 tuổi", "[[NGUOI_1]], 40 tuổi"),
             ("Đèn bếp 20W chạy một tháng hết bao nhiêu điện?", "Đèn bếp 20W chạy một tháng hết bao nhiêu điện?"),
             ("An toàn điện là gì?", "An toàn điện là gì?"),
         ] {
-            assert_eq!(che_ten_nguoi(vao, &ds), ra, "{vao}");
+            assert_eq!(che_cau(vao, &[], &ds).expect("che").0, ra, "{vao}");
         }
         let roi: String = unicode_normalization::UnicodeNormalization::nfd("Trần Văn An vay").collect();
-        assert_eq!(che_ten_nguoi(&roi, &ds), "… vay");
+        assert_eq!(che_cau(&roi, &[], &ds).expect("che").0, "[[NGUOI_1]] vay");
+    }
+
+    #[test]
+    fn che_va_ghep_lai_dung_nguoi() {
+        let cum = |ds: &[(&str, &str)]| ds.iter().map(|(c, l)| (c.to_string(), l.to_string())).collect::<Vec<_>>();
+        // Hai người, hai nhãn; ghép lại đúng người.
+        let (da_che, bang) = che_cau("Hùng với Hưng góp vốn, Hùng góp nhiều hơn", &cum(&[("Hùng", "nguoi"), ("Hưng", "nguoi")]), &[]).expect("che");
+        assert_eq!(da_che, "[[NGUOI_1]] với [[NGUOI_2]] góp vốn, [[NGUOI_1]] góp nhiều hơn");
+        assert_eq!(ghep_lai("[[NGUOI_2]] góp ít hơn [[NGUOI_1]]", &bang), "Hưng góp ít hơn Hùng");
+        // Câu kiểu giọng nói: không hoa, không dấu câu; «hùng» và «hưng» vẫn là hai nhãn.
+        let (da_che, bang) = che_cau("anh hùng với anh hưng góp vốn năm mươi triệu", &cum(&[("hùng", "nguoi"), ("hưng", "nguoi")]), &[]).expect("che");
+        assert_eq!(da_che, "anh [[NGUOI_1]] với anh [[NGUOI_2]] góp vốn năm mươi triệu");
+        assert_eq!(ghep_lai("[[NGUOI_1]] và [[NGUOI_2]]", &bang), "hùng và hưng");
+        // Tên một chữ không dính vào từ khác; cụm dài thay trước cụm ngắn nằm trong nó.
+        let (da_che, _) = che_cau("An bán nhà cho Lan An", &cum(&[("An", "nguoi"), ("Lan An", "nguoi")]), &[]).expect("che");
+        assert_eq!(da_che, "[[NGUOI_1]] bán nhà cho [[NGUOI_2]]");
+        // Hai cụm đè lên nhau mà không cụm nào trùm cụm kia: che cả đoạn.
+        let (da_che, bang) = che_cau("nhà ở toà Mây Trắng ngõ 45 phố Thử", &cum(&[("toà Mây Trắng", "to_chuc"), ("Trắng ngõ 45 phố Thử", "dia_chi")]), &[]).expect("che");
+        assert_eq!((da_che.as_str(), bang[0].1.as_str()), ("nhà ở [[DIA_CHI_1]]", "toà Mây Trắng ngõ 45 phố Thử"));
+        // Tên mục người lưu kiểu dấu rời.
+        let roi: String = unicode_normalization::UnicodeNormalization::nfd("Trần Văn An").collect();
+        let muc = json!({"ten": roi, "loai": "person"}).as_object().cloned().expect("mục");
+        assert_eq!(che_cau("Trần Văn An vay", &[], &[muc]).expect("che").0, "[[NGUOI_1]] vay");
+        // Dãy số đọc bằng lời từ 8 chữ số là luật máy.
+        let (da_che, bang) = che_cau("số của anh là không chín không một hai ba bốn năm sáu, gọi giúp", &[], &[]).expect("che");
+        assert_eq!(da_che, "số của anh là [[SO_1]], gọi giúp");
+        assert_eq!(ghep_lai("gọi [[SO_1]]", &bang), "gọi không chín không một hai ba bốn năm sáu");
+        // Khoá an toàn.
+        assert_eq!(che_cau("Hùng vay tiền", &cum(&[("Lan", "nguoi")]), &[]), None, "cụm không có trong câu");
+        assert_eq!(che_cau("[[NGUOI_1]] vay tiền", &[], &[]), None, "câu đã có sẵn nhãn");
+        assert_eq!(che_cau("Hùng", &cum(&[("Hùng", "nguoi")]), &[]), None, "cụm trùm cả câu");
+    }
+
+    #[test]
+    fn ghep_lai_nhan_meo_la_va_trong_url() {
+        let bang = vec![("[[NGUOI_1]]".to_string(), "Hùng".to_string()), ("[[DIA_CHI_1]]".to_string(), "[[NGUOI_1]]".to_string())];
+        for meo in ["[[NGUOI_1]]", "[NGUOI_1]", "[[nguoi_1]]", "[[NGUOI 1]]", "[[NGUOI\\_1]]"] {
+            assert_eq!(ghep_lai(&format!("chào {meo} nhé"), &bang), "chào Hùng nhé", "{meo}");
+        }
+        assert!(["NGUOI_1", "[[NGUOI_1]]", "[DIA_CHI_1]"].iter().all(|n| la_ten_nhan(n, &bang)));
+        assert!(["anh [[NGUOI_1]]", "Hùng", "NGUOI_1 và Lan", "ngo 45", "DIA_CHI_2", "dia chi 1"].iter().all(|n| !la_ten_nhan(n, &bang)));
+        assert_eq!(ghep_lai("chào NGUOI 1 nhé", &bang), "chào NGUOI 1 nhé", "không ngoặc thì không ghép");
+        assert_eq!(ghep_lai("chào [[NGUOI_9]] nhé", &bang), "chào … nhé", "nhãn lạ");
+        assert_eq!(ghep_lai("theo [RFC 7231] và [1]", &bang), "theo [RFC 7231] và [1]", "một ngoặc là chữ thường");
+        assert_eq!(ghep_lai("xem https://vidu.vn/[[NGUOI_1]] và [[NGUOI_1]]", &bang), "xem https://vidu.vn/… và Hùng", "nhãn trong địa chỉ web");
+        for (vao, ra) in [
+            ("gọi [[SDT_1]], xem https://vidu.vn/?q=[[SDT_1]]&t=[[EMAIL_1]] nhé", "gọi [[SDT_1]], xem https://vidu.vn/?q=…&t=… nhé"),
+            ("![a](//vidu.vn/[[SDT_1]].png) [[SDT_1]]", "![a](//vidu.vn/….png) [[SDT_1]]"),
+            ("[a](/tim?q=[[SDT_1]]) b", "[a](/tim?q=…) b"),
+            ("không có địa chỉ [[SDT_1]]", "không có địa chỉ [[SDT_1]]"),
+        ] {
+            assert_eq!(bo_nhan_trong_web(vao), ra);
+        }
+        assert_eq!(ghep_lai("ở [[DIA_CHI_1]]", &bang), "ở [[NGUOI_1]]", "giá trị ghép vào không quét lại");
     }
 
     #[test]
@@ -1943,7 +2284,7 @@ impl Luot {
         let co_nguon = |(n, le): (f64, i32)| {
             let p = 10f64.powi(le);
             (le == 0 && n >= 0.0 && n <= self.du_lieu.len() as f64 && !nguon.contains(&-n))
-                || nguon.iter().any(|s| ((s * p).round() / p - n).abs() < 1e-9 || ((s * p).trunc() / p - n).abs() < 1e-9)
+                || nguon.iter().any(|s| [(s * p).round(), (s * p).trunc()].iter().any(|t| (t / p - n).abs() < 1e-9_f64.max(n.abs() * 1e-14)))
         };
         let ten = model.rsplit('/').next().unwrap_or("").to_lowercase();
         let mut xet = if ten.is_empty() { tra_loi.clone() } else { tra_loi.to_lowercase().replace(&ten, "") };
@@ -2906,8 +3247,8 @@ impl TroLy {
     }
 
     /// Câu khó thì hỏi ý model phụ rồi trả mục ý kiến để đưa vào tin của model chính; không hỏi, hỏi hỏng hay câu thường
-    /// thì trả chuỗi trống và đi như cũ. Ra ngoài chỉ có đúng một tin là câu đã viết lại và đã soát tên người: không lịch
-    /// sử, điều nhớ, tên người nhắn, danh sách thiết bị hay tệp. Bộ che của `rieng_tu` vẫn chạy ở cổng ra.
+    /// thì trả chuỗi trống. Ra ngoài chỉ có đúng một tin là câu đã che bằng nhãn: không lịch sử, điều nhớ, tên người nhắn,
+    /// danh sách thiết bị hay tệp. Lượt che/soát/phán xử lỗi thì không gửi gì ra ngoài.
     async fn hoi_ngoai(&self, nha: &CongNha, cau: &str, ghi: &mut Value, het: tokio::time::Instant, l: &mut Luot) -> String {
         if self.model_phu.is_empty() || crate::rieng_tu::chi_trong_nha::chi_trong_nha() {
             return String::new();
@@ -2916,34 +3257,132 @@ impl TroLy {
         if !dau.is_some_and(|ma| NGUON_HOI_NGOAI.contains(&ma)) {
             return String::new();
         }
-        // Hai lượt hỏi riêng của model chính, mỗi lượt trần 15 giây, câu người dùng trong khung chống giả lời dẫn.
-        let hoi_rieng = |loi: &str| {
-            let chu = format!("{}«{}»", loi, trung_tinh(cau).replace('»', "›"));
+        // Câu đưa vào lượt hỏi riêng luôn trong khung chống giả lời dẫn.
+        let hoi_rieng = |loi: &str, vao: &str| {
+            let chu = format!("{}«{}»", loi, trung_tinh(vao).replace('»', "›"));
             json!([{"role": "user", "content": chu}])
         };
         let han = het.min(tokio::time::Instant::now() + Duration::from_secs(15));
-        let loai = match tokio::time::timeout_at(han, nha.hoi_ai_chon(&self.id, &self.model(), hoi_rieng(giao_thuc::LOAI))).await {
+        let loai = match tokio::time::timeout_at(han, nha.hoi_ai_chon(&self.id, &self.model(), hoi_rieng(giao_thuc::LOAI, cau))).await {
             Ok(Ok(t)) => doc_khoa_chu(&t.chu, "loai"),
             _ => None,
         };
         if loai.as_deref() != Some("B") {
             return String::new();
         }
-        let han = het.min(tokio::time::Instant::now() + Duration::from_secs(15));
-        let hoi = match tokio::time::timeout_at(han, nha.hoi_ai_chon(&self.id, &self.model(), hoi_rieng(giao_thuc::VIET_LAI))).await {
-            Ok(Ok(t)) => doc_khoa_chu(&t.chu, "hoi").filter(|h| !h.is_empty()),
+        // Ba lớp che chung một hạn 30 giây; hỏng lớp nào cũng không gửi ra ngoài, và nói rõ chưa hỏi được.
+        let han_che = het.min(tokio::time::Instant::now() + Duration::from_secs(30));
+        macro_rules! hong {
+            () => {{
+                ghi["hoi_ngoai"] = json!({"model": self.model_phu, "ms": 0, "duoc": false, "che": 0});
+                l.hoi_ngoai = Some(false);
+                return String::new();
+            }};
+        }
+        let che = match tokio::time::timeout_at(han_che, nha.hoi_ai_chon(&self.id, &self.model(), hoi_rieng(giao_thuc::CHE, cau))).await {
+            Ok(Ok(t)) => doc_che(&t.chu),
             _ => None,
         };
-        let Some(hoi) = hoi else { return String::new() };
-        let hoi = che_ten_nguoi(&hoi, &l.muc);
+        let Some((cum_che, giu)) = che else { hong!() };
+        let Some((da_che, bang_dau)) = che_cau(cau, &cum_che, &l.muc) else { hong!() };
+        let soat = match tokio::time::timeout_at(han_che, nha.hoi_ai_chon(&self.id, &self.model(), hoi_rieng(giao_thuc::SOAT, &da_che))).await {
+            Ok(Ok(t)) => doc_che(&t.chu),
+            _ => None,
+        };
+        let Some((cum_soat, _)) = soat else { hong!() };
+        // Hợp của hai lượt. Cụm soát ra có lẫn nhãn («số 12 ngõ [[DIA_CHI_1]]») là chỗ che dở: trả nhãn về chữ gốc để che trọn. Cụm SOAT nêu mà CHE đã xếp vào «giu» là hai lượt trái nhau: phán xử từng cụm.
+        let mut cum: Vec<(String, String)> = cum_che;
+        let mut trai: Vec<(String, String)> = Vec::new();
+        for (chu, loai) in cum_soat {
+            // Đo 02/01 bằng Qwen thật: 6/8 câu, lượt soát kê luôn tên nhãn không ngoặc («NGUOI_1»). Nhãn đã che rồi, không phải chỗ sót.
+            if la_ten_nhan(&chu, &bang_dau) {
+                continue;
+            }
+            // «anh [[NGUOI_1]]» thì tên đã che đủ; che thêm chữ «anh» sẽ tách một người thành hai nhãn. «Nguyễn [[NGUOI_1]]» mới là sót.
+            // Dấu hiệu chữ hoa chỉ dùng được khi chính tên ấy viết hoa: gõ toàn chữ thường «nguyễn hùng» thì che trọn.
+            let trong: Vec<(String, String)> = bang_dau.iter().map(|(n, _)| (n.clone(), String::new())).collect();
+            let (ngoai, goc) = (ghep_lai(&chu, &trong), ghep_lai(&chu, &bang_dau));
+            if ngoai != chu
+                && (!ngoai.chars().any(char::is_alphanumeric)
+                    || (loai == "nguoi" && !ngoai.chars().any(char::is_uppercase) && goc.chars().any(char::is_uppercase)))
+            {
+                continue;
+            }
+            let c = (goc, loai);
+            if giu.iter().any(|g| g.to_lowercase() == c.0.to_lowercase()) {
+                if !trai.iter().any(|x| x.0.to_lowercase() == c.0.to_lowercase()) {
+                    trai.push(c);
+                }
+            } else if !cum.iter().any(|x| x.0.to_lowercase() == c.0.to_lowercase() && x.1 == c.1) {
+                cum.push(c);
+            }
+        }
+        if trai.len() <= 5 {
+            // Hỏi cùng lúc; chỉ đúng «noi_tieng» mới được giữ, mọi đáp khác, lỗi hay quá giờ đều che.
+            let mut viec = tokio::task::JoinSet::new();
+            for (i, (chu_cum, _)) in trai.iter().enumerate() {
+                let dan = giao_thuc::PHAN_XU.replacen("{câu}", &trung_tinh(cau).replace('»', "›"), 1).replacen("{cụm}", &trung_tinh(chu_cum).replace('»', "›"), 1);
+                let (nha2, id, model) = (nha.clone(), self.id.clone(), self.model());
+                let tin = json!([{"role": "user", "content": dan}]);
+                viec.spawn(async move {
+                    let ra = tokio::time::timeout_at(han_che, nha2.hoi_ai_chon(&id, &model, tin)).await;
+                    (i, matches!(ra, Ok(Ok(t)) if doc_khoa_chu(&t.chu, "la").as_deref() == Some("noi_tieng")))
+                });
+            }
+            let mut giu_lai = vec![false; trai.len()];
+            while let Some(kq) = viec.join_next().await {
+                if let Ok((i, noi_tieng)) = kq {
+                    giu_lai[i] = noi_tieng;
+                }
+            }
+            for (c, giu_lai) in trai.into_iter().zip(giu_lai) {
+                if !giu_lai {
+                    cum.push(c);
+                }
+            }
+        } else {
+            cum.extend(trai);
+        }
+        let Some((da_che, bang)) = che_cau(cau, &cum, &l.muc) else { hong!() };
+        // Che tiếp số điện thoại, email, căn cước, thẻ, khoá bằng bộ che cấu trúc, không trông vào cổng ra.
+        let mut bang_so = crate::rieng_tu::che::Bang::moi(&[]);
+        let da_che = bang_so.che(&da_che);
+        let so_nhan = {
+            let mut ds: Vec<&str> = Vec::new();
+            let mut con = da_che.as_str();
+            while let Some(p) = con.find("[[") {
+                con = &con[p..];
+                match con.find("]]") {
+                    Some(q) => {
+                        if !ds.contains(&&con[..q + 2]) {
+                            ds.push(&con[..q + 2]);
+                        }
+                        con = &con[q + 2..];
+                    }
+                    None => break,
+                }
+            }
+            ds.len()
+        };
+        let hoi = if so_nhan > 0 {
+            format!("Chữ dạng [[NGUOI_1]] là chỗ giấu tên riêng (NGUOI là người, DIA_CHI là địa chỉ, TO_CHUC là trường hay công ty). Cứ trả lời bình thường; cần nhắc tới thì chép nguyên cả nhãn, không đoán tên thật, không đổi nhãn.\n{da_che}")
+        } else {
+            da_che
+        };
         let bat_dau = Instant::now();
         let han = het.min(tokio::time::Instant::now() + Duration::from_secs(90));
         let tin = json!([{"role": "user", "content": hoi}]);
         let ra = match tokio::time::timeout_at(han, nha.hoi_ai(&self.id, &self.model_phu, tin)).await {
-            Ok(Ok(t)) if !t.chu.trim().is_empty() => Some(t.chu.chars().take(12_000).collect::<String>()),
+            Ok(Ok(t)) if !t.chu.trim().is_empty() => {
+                // Ghép lại ngay khi nhận chữ về, trước khi cắt: bộ che số điền trước, rồi tới bảng nhãn của câu.
+                let mut v = Value::String(bo_nhan_trong_web(&t.chu));
+                bang_so.dien_gia_tri(&mut v);
+                let chu = v.as_str().unwrap_or_default();
+                Some(ghep_lai(chu, &bang).chars().take(12_000).collect::<String>())
+            }
             _ => None,
         };
-        ghi["hoi_ngoai"] = json!({"model": self.model_phu, "ms": bat_dau.elapsed().as_millis() as u64, "duoc": ra.is_some()});
+        ghi["hoi_ngoai"] = json!({"model": self.model_phu, "ms": bat_dau.elapsed().as_millis() as u64, "duoc": ra.is_some(), "che": so_nhan});
         l.hoi_ngoai = Some(ra.is_some());
         let Some(y_kien) = ra else { return String::new() };
         // Ý kiến là chữ từ ngoài: việc ghi, điều khiển, đặt hẹn, ghi nhớ trong lượt này phải hỏi lại người dùng như thường.
@@ -4566,6 +5005,17 @@ mod tests {
         assert_eq!(cac_so("17:35 ngày 25/12, 21,5 độ, 3.20 kW, h2"), mot(vec![(17.0, 0), (35.0, 0), (25.0, 0), (12.0, 0), (21.5, 1), (3.2, 2), (2.0, 0)]));
         // Dấu chấm/phẩy hàng nghìn: mang cả hai cách đọc; nhiều nhóm 3 chữ số chỉ có cách đọc hàng nghìn.
         assert_eq!(cac_so("1.200 W, 1.234.567 đ"), vec![vec![(1.2, 3), (1200.0, 0)], vec![(1_234_567.0, 0)]]);
+        // Chữ chỉ bậc sau số.
+        assert_eq!(cac_so("5 triệu, 1,5 tỷ, 200k, 3 K"), vec![vec![(5.0, 0), (5e6, -6)], vec![(1.5, 1), (1.5e9, -8)], vec![(200.0, 0), (200_000.0, -3)], vec![(3.0, 0)]]);
+        let mut tien = Luot::moi(Vec::new());
+        tien.du_lieu.push(("Tính".into(), "{\"ket_qua\": 5000000}".into()));
+        tien.du_lieu.push(("Trả nợ".into(), "mỗi tháng 10138198 đồng".into()));
+        for dung in ["Anh Hùng được 5 triệu.", "Mỗi tháng khoảng 10,1 triệu.", "Khoảng 10 triệu một tháng.", "Được 5.000.000 đồng.", "Là 5000 nghìn."] {
+            assert_eq!(tien.kiem_so(dung.into(), ""), dung, "số viết theo bậc bị chặn oan");
+        }
+        for bia in ["Được 6 triệu.", "Được 5 tỷ.", "Mỗi tháng 10,3 triệu.", "Được 50 nghìn.", "Mỗi tháng 10.138.198,01 đồng."] {
+            assert_ne!(tien.kiem_so(bia.into(), ""), bia, "số sai lọt qua");
+        }
         let mut l = Luot::moi(Vec::new());
         // Chưa đọc dữ liệu nào: không xét (trò chuyện thường có số tuỳ ý).
         assert_eq!(l.kiem_so("2 cộng 2 bằng 4".into(), ""), "2 cộng 2 bằng 4");

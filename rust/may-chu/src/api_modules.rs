@@ -2565,9 +2565,10 @@ async fn api_go_module(
             }
         };
 
-        // Xoá model cài đặt trước xoa_tu_xa: hỏng thì trả 500 và bản ghi
-        // cùng dấu chờ xoá còn nguyên để gỡ lại được. xoa_tu_xa gọi đúng
-        // một lần, false thì đi tiếp nhánh catalog như cũ.
+        // Xoá cấu hình model trước, gỡ module sau: xoá cấu hình hỏng
+        // thì bản ghi module và dấu chờ xoá còn nguyên để bấm gỡ lại
+        // (bài thử đã chốt go_module_tu_xa_xoa_model_hong_thi_go_lai_duoc).
+        // xoa_tu_xa gọi đúng một lần, false thì đi tiếp nhánh catalog như cũ.
         let loai_go_tu_xa = if la_tu_xa {
             if let Err(e) = kho_module::xoa_model_cai_dat(&state.cau_hinh.data_dir, &id) {
                 return loi_resp(LoiApi::new(
