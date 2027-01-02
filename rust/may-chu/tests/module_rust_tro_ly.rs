@@ -1086,6 +1086,30 @@ async fn tro_vao_mot_mon_ma_ai_chon_ca_nhom_thi_hoi_lai() {
     }
 }
 
+/// «Tắt đèn đó rồi bật lại»: AI chọn cả nhóm cho cả hai việc; thu về một món thì thu cả hai, không bật lại mấy đèn không ai nhắc.
+#[tokio::test]
+async fn tro_vao_mot_mon_thi_viec_di_kem_cung_mot_mon() {
+    let c = Canh::dung_voi_nha(json!({"module_nguoi_nha": "nha-loc"}), |t, _| {
+        if t.contains("KẾT QUẢ") {
+            return json!({"tra_loi": "Dạ xong."});
+        }
+        let viec: Vec<Value> = ["tat", "bat"].iter().flat_map(|v| ["Đèn trần", "Đèn hiên", "Đèn tranh"].map(|x| json!({"ma": ma(t, x), "hanh_dong": v}))).collect();
+        json!({"viec": viec, "tra_loi": "Em làm cả ba đèn rồi ạ."})
+    }, false)
+    .await;
+    let den = |id: &str, ten: &str| {
+        let (mut m, tt) = muc_loc(id, ten, "", "light", json!("on"), false);
+        m["rui_ro_mac_dinh"] = json!("ghi");
+        m["tinh_nang"] = json!([{"hanh_dong": "tat", "mo_ta": "Tắt đèn"}, {"hanh_dong": "bat", "mo_ta": "Bật đèn. Chỉ dùng khi người dùng nhờ bật."}]);
+        (m, tt)
+    };
+    dang_ky_loc(&c, NguonLoc::moi("nha-loc", "loc", vec![den("loc.a", "Đèn trần"), den("loc.b", "Đèn hiên"), den("loc.c", "Đèn tranh")])).await;
+    *c.ai.dap_mot_mon.lock().expect("khoá") = r#"{"chu_chi_mon":"đèn đó","so":"mot"}"#;
+    let r = c.nhan("chu", "tắt đèn đó rồi bật lại giùm anh").await;
+    assert!(!r.contains("Bật đèn · Đèn hiên") && !r.contains("Bật đèn · Đèn tranh") && !r.contains("cả ba"), "{r}");
+    assert!(!r.contains("Chỉ dùng khi"), "lời dặn cho AI không đưa người dùng đọc: {r}");
+}
+
 /// «Nhắc tắt đèn» là nhờ nhắn để người đó tự tắt: nguồn chỉ là nhắc hẹn thì AI có kèm việc cũng bỏ. Nguồn nhà thì máy tự làm như cũ.
 #[tokio::test]
 async fn nho_nhac_thi_chi_nhan_khong_tu_lam() {

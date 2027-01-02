@@ -615,9 +615,9 @@ impl Kho {
     /// Ghi bài học cho câu hỏi ngay trước đó của người này; lượt đó vào sổ chấm là «sai» (quản trị đã chấm thì giữ).
     pub fn hoc(&self, nguoi: &str, bai: &str, luc: i64) -> Kq<bool> {
         let c = self.mo()?;
-        let cau: Option<String> = c.query_row("SELECT chu FROM tin WHERE nguoi = ?1 AND vai = 'user' ORDER BY id DESC LIMIT 1", [nguoi], |r| r.get(0)).optional().map_err(hong)?;
+        let hoi: Option<(i64, String)> = c.query_row("SELECT id, chu FROM tin WHERE nguoi = ?1 AND vai = 'user' ORDER BY id DESC LIMIT 1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)?;
         let bai = sach(&an_bi_mat(bai).replace('\n', " "), NHO_DAI);
-        let Some(cau) = cau.filter(|_| !bai.is_empty()) else { return Ok(false) };
+        let Some((ma_hoi, cau)) = hoi.filter(|_| !bai.is_empty()) else { return Ok(false) };
         let khoa = khoa_cau(&cau);
         let cu: Vec<String> = Self::hang(&c, "SELECT cau FROM loi_tat_dau WHERE nguoi = ?1", [nguoi], |r| r.get(0))?;
         for k in cu.iter().filter(|k| cung_cau(k, &khoa)) {
@@ -630,6 +630,9 @@ impl Kho {
         if let Some(luot) = truoc {
             Self::ghi_cham(&c, luot, false, true, &bai, luc)?;
         }
+        // Câu người dùng đã báo sai không vào lượt sau dưới dạng nguyên văn; điều đúng nằm ở bài học.
+        drop(c);
+        self.ghi_loai_tin(nguoi, ma_hoi, "hong")?;
         Ok(true)
     }
 
@@ -810,7 +813,7 @@ impl Kho {
         let c = self.mo()?;
         let (ho_so, tu): (String, i64) = c.query_row("SELECT ho_so, rut_toi FROM nguoi WHERE nguoi = ?1", [nguoi], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(hong)?.unwrap_or_default();
         let mut ds: Vec<(i64, String, String)> =
-            Self::hang(&c, &format!("SELECT id, vai, {} FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", chu_tin()), params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
+            Self::hang(&c, &format!("SELECT id, vai, {}, {} FROM tin WHERE nguoi = ?1 AND id > ?2 ORDER BY id DESC LIMIT ?3", chu_tin(), loai_tin()), params![nguoi, tu, so as i64], |r| Ok((r.get(0)?, r.get(1)?, chu_theo_loai(r.get(2)?, r.get(3)?))))?;
         ds.reverse();
         let toi = ds.last().map_or(tu, |x| x.0);
         Ok((ds.into_iter().map(|x| (x.1, x.2)).collect(), ho_so, toi))
@@ -1446,6 +1449,14 @@ mod tests {
         assert_eq!(tin[0].1, "đọc thư");
         assert_eq!(tin[1].1, THAY_NGOAI);
         assert_eq!(tin[3].1, "tám giờ");
+        // Số cũ không vào hồ sơ; câu người dùng báo sai không quay lại nguyên văn.
+        let m = k.them_tin("a", "giá vàng", "Giá là 123456 đồng", 12, false).unwrap();
+        k.ghi_loai_tin("a", m, "so_lieu").unwrap();
+        k.them_tin("a", "bật đèn ngủ", "Em bật đèn bếp", 13, false).unwrap();
+        assert!(k.hoc("a", "Phải là đèn ngủ", 14).unwrap());
+        let (tin, _, _) = k.chat_lieu("a", 10).unwrap();
+        assert!(!tin[5].1.contains("123456") && tin[5].1.contains("Giá là"), "{tin:?}");
+        assert_eq!(tin[7].1, THAY_HONG);
         let _ = std::fs::remove_dir_all(p);
     }
 

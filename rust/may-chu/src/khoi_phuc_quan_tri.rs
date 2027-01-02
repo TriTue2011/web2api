@@ -18,7 +18,7 @@
 //! ghi đè cùng lúc); 1 lỗi bất ngờ (không dựng được trạng thái máy chủ, không in được kết quả).
 
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{IsTerminal, Read, Write};
 
 use serde_json::Value;
 
@@ -213,6 +213,11 @@ async fn lam(state: &AppState, lenh: Lenh, dau_vao: &mut impl Read, ra: &mut imp
 /// Chạy lệnh với các tham số sau tên lệnh; trả mã thoát.
 pub async fn chay(state: &AppState, args: &[String], ra: &mut impl Write, loi: &mut impl Write) -> i32 {
     let mut dau_vao = std::io::stdin().lock();
+    // Gõ ở màn hình thì mật khẩu hiện nguyên văn và lọt vào bản ghi của cửa sổ lệnh: chỉ nhận qua ống.
+    if args.iter().any(|a| a == "--mat-khau-stdin") && dau_vao.is_terminal() {
+        let _ = writeln!(loi, "Không gõ mật khẩu ở màn hình: chuyển qua ống (`docker exec -i … < tệp`), hoặc bỏ --mat-khau-stdin để máy tự sinh.");
+        return 2;
+    }
     chay_voi_dau_vao(state, args, &mut dau_vao, ra, loi).await
 }
 

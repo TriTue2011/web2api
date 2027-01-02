@@ -56,11 +56,14 @@ type Doi = Pin<Box<dyn Future<Output = Result<String, String>> + Send>>;
 /// Tin `user` cuối chỉ có chữ (chuỗi, hoặc các khối `text`/`refusal`): câu kèm ảnh/tệp đi thẳng vào model, không qua trợ lý.
 fn tin_cuoi_chi_chu(than: &Value) -> bool {
     let tin = than["messages"].as_array().map_or(&[][..], Vec::as_slice);
-    match tin.iter().rev().find(|m| m["role"].as_str() == Some("user")).map(|m| &m["content"]) {
-        Some(Value::String(_)) => true,
-        Some(Value::Array(a)) => !a.is_empty() && a.iter().all(|k| matches!(k["type"].as_str(), Some("text" | "refusal"))),
+    let chi_chu = |m: &Value| match &m["content"] {
+        Value::String(_) => true,
+        Value::Array(a) => !a.is_empty() && a.iter().all(|k| matches!(k["type"].as_str(), Some("text" | "refusal"))),
         _ => false,
-    }
+    };
+    // Trợ lý chỉ nhận câu cuối: câu ngay sau ảnh hay tệp là hỏi về nó, phải để chính model đọc.
+    let mut hai = tin.iter().rev().filter(|m| m["role"].as_str() == Some("user")).take(2).peekable();
+    hai.peek().is_some() && hai.all(chi_chu)
 }
 
 /// Máy AI chạy trong nhà: quản trị đã khai là máy AI tại nhà VÀ mọi địa chỉ của nó đều trong mạng nhà. Chỉ xét địa chỉ thì chưa đủ:
@@ -258,6 +261,15 @@ mod tests {
         let ra = doc(Box::pin(async { Err("hỏng".to_string()) })).await;
         assert!(ra.contains("\"role\":\"assistant\"") && ra.contains("stream_interrupted"), "{ra}");
         assert!(!ra.contains("[DONE]") && !ra.contains("\"finish_reason\":\"stop\""), "{ra}");
+    }
+
+    #[test]
+    fn cau_ngay_sau_anh_van_de_chinh_model_doc() {
+        let anh = json!({"role": "user", "content": [{"type": "text", "text": "đây"}, {"type": "image_url", "image_url": {"url": "x"}}]});
+        let chu = |s: &str| json!({"role": "user", "content": s});
+        let c = |v: Value| tin_cuoi_chi_chu(&json!({"messages": v}));
+        assert!(!c(json!([])) && !c(json!([anh])) && !c(json!([anh, {"role": "assistant", "content": "a"}, chu("trong ảnh có gì")])));
+        assert!(c(json!([chu("a")])) && c(json!([anh, chu("a"), chu("b")])));
     }
 
     #[test]
