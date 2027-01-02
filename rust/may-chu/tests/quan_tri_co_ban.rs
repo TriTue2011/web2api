@@ -687,6 +687,23 @@ async fn sao_luu_step_up_ma_hoa_va_khoi_phuc_kiem_ap_dung() {
     assert_eq!(ma, StatusCode::OK);
     assert!(goi_mh.starts_with(b"W2ABACKUP\x01\x01"));
 
+    // Bản đầy đủ phải nêu rõ và phải có mật khẩu.
+    let (ma, _, loi) = goi_json(&app, yc_admin("POST", "/api/sao-luu"), json!({"day_du": true})).await;
+    assert_eq!((ma, loi["error"]["code"].as_str()), (StatusCode::BAD_REQUEST, Some("can_mat_khau")));
+    let (ma, dau, goi_dd) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/sao-luu").header(header::CONTENT_TYPE, "application/json"),
+        json!({"mat_khau": MK_SAO_LUU, "day_du": true}).to_string().into_bytes(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert!(goi_dd.starts_with(b"W2ABACKUP\x02\x01"));
+    assert_eq!(dau[header::CONTENT_LENGTH], goi_dd.len().to_string().as_str());
+    assert!(
+        !fs::read_dir(&tam.0).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with(".sao-luu-tam-")),
+        "thư mục tạm phải được dọn khi gửi xong"
+    );
+
     // Sai Content-Type -> 415.
     let (ma, _, err_415) = goi_json(&app, yc_admin("POST", "/api/khoi-phuc"), json!({})).await;
     assert_eq!(ma, StatusCode::UNSUPPORTED_MEDIA_TYPE);
@@ -782,6 +799,159 @@ async fn sao_luu_step_up_ma_hoa_va_khoi_phuc_kiem_ap_dung() {
     assert_eq!(dc_sau["url"], "https://backup.example.com");
 }
 
+#[tokio::test]
+async fn khoi_phuc_v2_kiem_ap_dung_cho_khoi_dong_va_xoa_cho() {
+    let tam = ThuMucTam::tao();
+    ghi_khoa_khach(&tam.0);
+    fs::write(tam.0.join("nguoi_dung.json"), "{\"nguoi\":[]}").unwrap();
+    fs::write(tam.0.join("chi_tieu.json"), "{\"so\":1}").unwrap();
+    fs::write(tam.0.join("tep_la.txt"), "cu").unwrap();
+    fs::create_dir_all(tam.0.join("bi_mat/mo-dun/x/y")).unwrap();
+    fs::write(tam.0.join("bi_mat/khoa_van_tay"), "van-tay-cu").unwrap();
+    fs::write(tam.0.join("bi_mat/mo-dun/x/y/z.log"), "log-cu").unwrap();
+    {
+        let ket_noi = rusqlite::Connection::open(tam.0.join("kho.db")).unwrap();
+        ket_noi
+            .execute_batch("CREATE TABLE t (v TEXT); INSERT INTO t VALUES ('cu');")
+            .unwrap();
+    }
+    let app = tao_app(&tam.0, &[("WEB2API_ADMIN_KEY", KHOA_QT_GIA)]);
+    let boundary = "w2a-test-boundary-v2";
+    let goi_khoi_phuc = |truong: Vec<(&str, &str)>, goi: &[u8]| {
+        tao_multipart_body(boundary, &truong, Some(("tep", "backup.w2a", goi)))
+    };
+    let duong_khoi_phuc = format!("multipart/form-data; boundary={boundary}");
+
+    let (ma, _, goi_dd) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/sao-luu").header(header::CONTENT_TYPE, "application/json"),
+        json!({"mat_khau": MK_SAO_LUU, "day_du": true}).to_string().into_bytes(),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    assert!(goi_dd.starts_with(b"W2ABACKUP\x02\x01"));
+
+    // Đổi dữ liệu sau khi sao lưu.
+    fs::write(tam.0.join("chi_tieu.json"), "{\"so\":2}").unwrap();
+    fs::write(tam.0.join("tep_la.txt"), "moi").unwrap();
+    {
+        let ket_noi = rusqlite::Connection::open(tam.0.join("kho.db")).unwrap();
+        ket_noi.execute("UPDATE t SET v='moi'", []).unwrap();
+    }
+
+    // Sai mật khẩu: từ chối, không để lại thư mục chờ.
+    let (ma, _, _) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong_khoi_phuc),
+        goi_khoi_phuc(
+            vec![("che_do", "kiem"), ("mat_khau", "MatKhauSai-2026-Khac")],
+            &goi_dd,
+        ),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::BAD_REQUEST);
+    assert!(!tam.0.join(".khoi-phuc-cho").exists());
+
+    // Áp dụng chưa kiểm: 409.
+    let sha_goi = sha256_hex(&goi_dd);
+    let (ma, _, _) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong_khoi_phuc),
+        goi_khoi_phuc(
+            vec![
+                ("che_do", "ap_dung"),
+                ("mat_khau", MK_SAO_LUU),
+                ("sha256", &sha_goi),
+            ],
+            &goi_dd,
+        ),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::CONFLICT);
+    assert!(!tam.0.join(".khoi-phuc-cho").exists());
+
+    // Kiểm: danh sách mục sẽ thay, không nội dung.
+    let (ma, _, j_raw) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong_khoi_phuc),
+        goi_khoi_phuc(
+            vec![("che_do", "kiem"), ("mat_khau", MK_SAO_LUU)],
+            &goi_dd,
+        ),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&j_raw).unwrap();
+    assert_eq!(j["sha256"], sha_goi);
+    let se_ap_dung: Vec<&str> = j["se_ap_dung"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(se_ap_dung.contains(&"chi_tieu.json") && se_ap_dung.contains(&"kho.db"));
+    assert!(!se_ap_dung.contains(&"bi_mat/khoa_van_tay"));
+
+    // Áp dụng: chỉ sẵn sàng chờ khởi động, dữ liệu đang dùng chưa đổi.
+    let (ma, _, j_raw) = goi_bytes(
+        &app,
+        yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong_khoi_phuc),
+        goi_khoi_phuc(
+            vec![
+                ("che_do", "ap_dung"),
+                ("mat_khau", MK_SAO_LUU),
+                ("sha256", &sha_goi),
+            ],
+            &goi_dd,
+        ),
+    )
+    .await;
+    assert_eq!(ma, StatusCode::OK);
+    let j: Value = serde_json::from_slice(&j_raw).unwrap();
+    assert_eq!(j["can_khoi_dong_lai"], true);
+    assert_eq!(fs::read_to_string(tam.0.join("chi_tieu.json")).unwrap(), "{\"so\":2}");
+    assert!(tam.0.join(".khoi-phuc-cho/SAN_SANG.json").is_file());
+
+    // Xoá lượt chờ: khách 403, không khoá 401, quản trị 200.
+    let (ma, _, _) = goi_bytes(&app, yc_khach("DELETE", "/api/khoi-phuc/cho"), Vec::new()).await;
+    assert_eq!(ma, StatusCode::FORBIDDEN);
+    let (ma, _, _) = goi_bytes(&app, yeu_cau("DELETE", "/api/khoi-phuc/cho"), Vec::new()).await;
+    assert_eq!(ma, StatusCode::UNAUTHORIZED);
+    let (ma, _, _) = goi_bytes(&app, yc_admin("DELETE", "/api/khoi-phuc/cho"), Vec::new()).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert!(!tam.0.join(".khoi-phuc-cho").exists());
+
+    // Kiểm + áp dụng lại rồi tráo lúc khởi động.
+    for che_do in ["kiem", "ap_dung"] {
+        let mut truong = vec![("che_do", che_do), ("mat_khau", MK_SAO_LUU)];
+        if che_do == "ap_dung" {
+            truong.push(("sha256", &sha_goi));
+        }
+        let (ma, _, _) = goi_bytes(
+            &app,
+            yc_admin("POST", "/api/khoi-phuc").header(header::CONTENT_TYPE, &duong_khoi_phuc),
+            goi_khoi_phuc(truong, &goi_dd),
+        )
+        .await;
+        assert_eq!(ma, StatusCode::OK, "{che_do}");
+    }
+    may_chu::quan_tri::sao_luu::khoi_phuc_v2::ap_dung_khoi_phuc_cho(&tam.0).unwrap();
+    assert_eq!(fs::read_to_string(tam.0.join("chi_tieu.json")).unwrap(), "{\"so\":1}");
+    assert_eq!(fs::read_to_string(tam.0.join("tep_la.txt")).unwrap(), "cu");
+    assert_eq!(
+        fs::read_to_string(tam.0.join("bi_mat/khoa_van_tay")).unwrap(),
+        "van-tay-cu"
+    );
+    assert_eq!(
+        fs::read_to_string(tam.0.join("bi_mat/mo-dun/x/y/z.log")).unwrap(),
+        "log-cu"
+    );
+    let ket_noi = rusqlite::Connection::open(tam.0.join("kho.db")).unwrap();
+    let v: String = ket_noi
+        .query_row("SELECT v FROM t", [], |h| h.get(0))
+        .unwrap();
+    assert_eq!(v, "cu");
+}
 #[tokio::test]
 async fn sao_luu_khong_mat_khau_khong_co_du_lieu_rieng_va_chan_khach() {
     let tam = ThuMucTam::tao();
