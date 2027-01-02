@@ -685,7 +685,7 @@ async fn sao_luu_step_up_ma_hoa_va_khoi_phuc_kiem_ap_dung() {
     )
     .await;
     assert_eq!(ma, StatusCode::OK);
-    assert!(goi_mh.starts_with(b"W2ABACKUP\x02\x01"));
+    assert!(goi_mh.starts_with(b"W2ABACKUP\x01\x01"));
 
     // Sai Content-Type -> 415.
     let (ma, _, err_415) = goi_json(&app, yc_admin("POST", "/api/khoi-phuc"), json!({})).await;
