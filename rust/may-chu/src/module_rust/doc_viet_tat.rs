@@ -368,19 +368,19 @@ fn loi_dan(truoc: &str) -> &str {
 }
 
 fn la_phien_ban(truoc: &str) -> bool {
-    mau!(r"(?i)\bphiên\s+bản(?:\s+\.?[\p{L}\p{M}\d]+)*\z").is_match(truoc)
+    mau!(r"(?i)\bphiên\s+bản\s*:?(?:\s+\.?[\p{L}\p{M}\d]+)*\z").is_match(truoc)
 }
 
 /// Sau hệ số phải là các thành phần của biểu thức, không phải lời văn giữa hai khoản tiền.
 /// Tích hai biến liền nhau («xy») trong biểu thức có phép toán vẫn là công thức.
 fn cong_thuc_so(nd: &str) -> bool {
-    if !mau!(r"^(?:\d+(?:[.,]\d+)*|\\[a-zA-Z]+|[a-zA-Z]|[ \t()+*/=^_{}<>-])+$").is_match(nd)
-        || nd.ends_with(['+', '-', '*', '/', '=', '<', '>', '^', '_', '(', '{'])
+    if !mau!(r"^(?:\d+(?:[.,]\d+)*|\\[a-zA-Z]+|[a-zA-Z]|[ \t()+*/=^_{}<>×÷·−-])+$").is_match(nd)
+        || nd.ends_with(['+', '-', '*', '/', '=', '<', '>', '^', '_', '(', '{', '×', '÷', '·', '−'])
     {
         return false;
     }
     let sach = mau!(r"\\[a-zA-Z]+").replace_all(nd, "");
-    let co_phep_toan = nd.contains(['+', '-', '*', '/', '=', '<', '>', '^']);
+    let co_phep_toan = nd.contains(['+', '-', '*', '/', '=', '<', '>', '^', '×', '÷', '·', '−']);
     mau!(r"[a-zA-Z]+").find_iter(&sach).all(|m| m.as_str().len() < 2 || m.as_str().len() == 2 && co_phep_toan)
 }
 
@@ -498,7 +498,8 @@ impl Dich {
         if mau!(r"(?m)^[ \t]*[-–—]\S").find_iter(&self.t).count() > 1 {
             self.bo(mau!(r"(?m)^([ \t]*[-–—])[^\s\-0-9]"));
             let so_luong = mau!(r"(?m)^([ \t]*[-–—])\d+[ \t]+(?:quả|con|cái|chiếc|viên|chai|gói|suất)\b");
-            if so_luong.find_iter(&self.t).count() > 1 {
+            // Đã chắc là danh sách (nhiều dòng gạch đầu dòng) thì một dòng số lượng cũng là mục, không phải số âm.
+            if so_luong.is_match(&self.t) {
                 let mut bien_dong = false;
                 let mut cuoi = 0;
                 self.thay(so_luong, |t, c| {
@@ -985,7 +986,7 @@ impl NguonThucThe for DocVietTat {
     }
 
     fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
-        let ds = vec![json!({"id": format!("{}.chuan_hoa", self.tien_to), "ten": "Chuẩn hoá chữ đọc tiếng Việt", "loai": "cong_cu", "rui_ro_mac_dinh": "doc",
+        let ds = vec![json!({"id": format!("{}.chuan_hoa", self.tien_to), "ten": "Chuẩn hoá chữ đọc tiếng Việt", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "dung_ngay": true,
             "tinh_nang": [{
                 "hanh_dong": "chuan_hoa_doc",
                 "mo_ta": "Đổi số, ngày giờ, tiền, đơn vị, viết tắt, công thức hoá học thành chữ để máy đọc thành tiếng đúng",
@@ -1134,9 +1135,11 @@ mod tests {
             ("Nước H₂O và ion Ca²⁺", "Nước hát hai ô và ion xê a hai cộng"),
             ("Họp 8h-10h, 7:05 tháng 11/2025, chạy 36h", "Họp 8 giờ đến 10 giờ, 7 giờ 5 phút tháng 11 năm 2025, chạy 36 giờ"),
             ("-5 quả trứng\n-3 quả cam", "5 quả trứng\n3 quả cam"),
+            ("-5 quả trứng\n-rau", "5 quả trứng\nrau"),
             ("-5 độ C vào sáng sớm\n-2 độ C vào buổi trưa", "âm 5 độ C vào sáng sớm\nâm 2 độ C vào buổi trưa"),
             ("Tổng chi phí: $50 + $20", "Tổng chi phí: 50 đô la Mỹ + 20 đô la Mỹ"),
             ("Công thức $2 + 3 = 5$", "Công thức 2 + 3 = 5"),
+            ("Công thức $2 × 3 = 6$", "Công thức 2 × 3 = 6"),
             ("Tổng $50 + $20 + $30", "Tổng 50 đô la Mỹ + 20 đô la Mỹ + 30 đô la Mỹ"),
             ("Giá $50 + $x^2$", "Giá 50 đô la Mỹ + x^2"),
             ("Giá $50 và công thức $E = mc^2$", "Giá 50 đô la Mỹ và công thức E = mc^2"),
@@ -1167,6 +1170,8 @@ mod tests {
     fn dia_chi_ba_nhom_cuoi_dai_ba_chu_so_khong_doc_thanh_hang_ty() {
         let dia_chi = std::net::Ipv4Addr::new(240, 123, 145, 167);
         assert_eq!(doc(&format!("Địa chỉ router là {dia_chi}.")), "Địa chỉ router là 240 chấm 123 chấm 145 chấm 167.");
+        let phien_ban = doc("Phiên bản: .NET 1.2.3.4");
+        assert!(phien_ban.contains("1.2.3.4") && !phien_ban.contains("chấm"), "{phien_ban}");
     }
 
     #[test]

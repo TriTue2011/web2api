@@ -138,7 +138,7 @@ export async function ve(cho, nguCanh) {
     try {
       const { j } = await K.goi('v1/models');
       const ds = Array.isArray(j?.data) ? j.data : Array.isArray(j?.models) ? j.models : [];
-      coModelNha = ds.some((m) => (typeof m === 'string' ? m : m?.id) === 'tro-ly/nha');
+      coModelNha = ds.some((m) => m?.trong_nha === true || (typeof m === 'string' ? m : m?.id) === 'tro-ly/nha');
     } catch { coModelNha = false; }
   }
 

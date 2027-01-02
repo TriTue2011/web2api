@@ -192,7 +192,7 @@ impl TraCuu {
         let tu = so("Đọc tiếp từ ký tự «tiep_tu», gửi kèm «ban_trang» của lần đọc trước", 0, doc_web::TRAN_BYTE as u32);
         let ban = kin("Khi đọc tiếp, chép nguyên «ban_trang» của lần đọc trước để kiểm tra trang có đổi không", 64);
         let muc = |ma: &str, ten: &str, tn: Value| {
-            json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "tinh_nang": tn, "rui_ro_mac_dinh": "doc"})
+            json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "tinh_nang": tn, "rui_ro_mac_dinh": "doc", "dung_ngay": true})
         };
         let mut trang = kin("Địa chỉ trang", 2000);
         trang["format"] = json!("uri");
@@ -232,7 +232,7 @@ impl TraCuu {
                 hd("xang_dau", "Giá xăng dầu Petrolimex vùng 1 và vùng 2, webgia chép lại", json!({"so_lieu": so_lieu.clone()}), &[]),
             ])),
             muc("am_lich", "Âm lịch", json!([
-                hd("xem", "Ngày âm, tháng nhuận và can chi của một ngày dương; bỏ trống là hôm nay giờ Việt Nam, tính tại chỗ",
+                hd("xem", "Ngày âm, tháng nhuận, can chi của một ngày dương, kèm rằm và mùng 1 sắp tới; bỏ trống là hôm nay giờ Việt Nam, tính tại chỗ",
                     json!({"ngay": kin_de_trong("Ngày dương YYYY-MM-DD", 10)}), &[]),
                 hd("doi_ra_duong", "Đổi một ngày âm ra ngày dương, tính tại chỗ",
                     json!({"ngay": so_kin("Ngày âm", 1, 30), "thang": so_kin("Tháng âm", 1, 12), "nam": so_kin("Năm âm (1899 chỉ phần rơi vào 1900)", 1899, 2100),

@@ -1,6 +1,18 @@
 // Dùng chung cho trang Trợ lý: gọi AI và kho lưu trên máy này.
 const K = () => window.Khung;
-export const MODEL_NHA = 'tro-ly/nha';
+// AI local: mọi model chạy trong nhà, giữ nguyên tên. Có bao nhiêu cái thì cái nào cũng dùng đủ chức năng của nhà như nhau, vì câu hỏi
+// đi qua trợ lý; giới hạn nằm ở tài khoản và kênh, máy chủ xét. `tro-ly/nha` chỉ là đường gọi, không hiện thành một model.
+const aiNha = new Set();
+const aiNgoai = new Set();
+export const laAiNha = (id) => aiNha.has(id);
+// Lượt cũ có được gửi sang AI ngoài không: có dấu lúc hỏi thì theo dấu; không có thì chỉ model máy chủ đang kê là ở ngoài mới được.
+// Model trong nhà đã tắt hay đổi tên không còn trong danh sách nên vẫn là riêng tư.
+export const laRiengTu = (t) => t.riengTu === true || !aiNgoai.has(t.model);
+function ganAiNha(ds) {
+  aiNha.clear(); aiNgoai.clear();
+  for (const m of ds) (m.trong_nha === true ? aiNha : aiNgoai).add(m.id);
+  return ds;
+}
 let nguoiHienTai = '';
 export function datNguoi(id) { nguoiHienTai = id ? String(id) : ''; }
 export function layNguoi() { return nguoiHienTai; }
@@ -16,14 +28,14 @@ export async function dsModel(khaNang) {
     demModel = (async () => {
       const { j } = await K().goi('v1/models');
       const ds = (j && Array.isArray(j.data)) ? j.data : [];
-      return ds.filter((m) => m && typeof m.id === 'string');
+      return ganAiNha(ds.filter((m) => m && typeof m.id === 'string'));
     })();
     demModel.catch(() => { demModel = null; });
   }
   const tatCa = await demModel;
   const ds = tatCa.filter((m) => Array.isArray(m.kha_nang) && m.kha_nang.includes(khaNang));
   if (khaNang === 'chat') {
-    ds.sort((a, b) => (b.id === MODEL_NHA) - (a.id === MODEL_NHA));
+    ds.sort((a, b) => laAiNha(b.id) - laAiNha(a.id));
   }
   return ds;
 }
@@ -102,10 +114,10 @@ function chuTuNoiDung(c) {
   return '';
 }
 
-// tin: [{role, content, riengTu?}]. Lượt của trợ lý nhà (riengTu) không gửi sang model khác.
+// tin: [{role, content, riengTu?}]. Lượt của AI trong nhà (riengTu) không gửi sang model khác.
 // muc: mức suy nghĩ kiểu B; không có thì không gửi reasoning_effort.
 export async function chat({ model, tin, signal, chu, muc }) {
-  const loc = (tin || []).filter((t) => model === MODEL_NHA || !t.riengTu)
+  const loc = (tin || []).filter((t) => laAiNha(model) || !t.riengTu)
     .map((t) => ({ role: t.role, content: t.content }));
   let viTri = -1;
   for (let i = loc.length - 1; i >= 0; i--) if (loc[i].role === 'user') { viTri = i; break; }

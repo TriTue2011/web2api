@@ -1,7 +1,7 @@
 // Chọn model: nút viên thuốc ở ô soạn, ô «Model» ở các tab tạo nội dung,
 // và popup «Mô hình» dùng chung. Gộp các mức suy nghĩ thành một hàng.
 import { h, bieuTuong, popup, trong } from '../bo-phan.js';
-import { MODEL_NHA, layNguoi } from './chung.js';
+import { laAiNha, layNguoi } from './chung.js';
 
 const TEN_MUC = { minimal: 'Tối thiểu', low: 'Thấp', medium: 'Vừa', high: 'Cao', xhigh: 'Rất cao' };
 export const tenMuc = (m) => TEN_MUC[m] || m || '';
@@ -30,6 +30,27 @@ function tenHangCua(ownedBy, bang) {
   if (ownedBy === 'combo') return 'Combo';
   if (ownedBy === 'module') return 'Trong nhà';
   return (bang && bang.get(String(ownedBy))) || String(ownedBy || '');
+}
+
+// Bỏ dòng thừa: cùng hãng, tên chỉ khác số phiên bản thì giữ bản mới nhất; trùng cả tên thì giữ mã ngắn nhất. AI trong nhà giữ đủ.
+// Chỉ lọc danh sách chọn trên web, /v1/models cho phần mềm khác giữ nguyên.
+export function boThua(nhom) {
+  const phienBan = (g) => ((g.ten.match(/\d+(?:\.\d+)*/) || [''])[0]).split('.').map(Number);
+  const moiHon = (a, b) => {
+    const x = phienBan(a), y = phienBan(b);
+    for (let i = 0; i < Math.max(x.length, y.length); i++) {
+      if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    }
+    return a.modelDau.id.length < b.modelDau.id.length;
+  };
+  const giu = new Map();
+  for (const g of nhom) {
+    if (laAiNha(g.modelDau.id)) { giu.set(g, g); continue; }
+    const k = g.ownedBy + '|' + g.ten.toLowerCase().replace(/\d+(?:\.\d+)*/, '').replace(/[\s-]+/g, ' ').trim();
+    if (!giu.has(k) || moiHon(g, giu.get(k))) giu.set(k, g);
+  }
+  const con = new Set(giu.values());
+  return nhom.filter((g) => con.has(g));
 }
 
 // ---------- Gộp mức suy nghĩ ----------
@@ -211,7 +232,7 @@ export function taoChonModel({ khoa, coMuc: choMuc = false, dangVien = false, do
   async function nap(dsMoi) {
     ds = Array.isArray(dsMoi) ? dsMoi : [];
     bangHang = await napTenHang();
-    nhomDs = gopModel(ds, bangHang);
+    nhomDs = boThua(gopModel(ds, bangHang));
     const nho = docNho(khoaNho());
     ganDay = nho.ganDay;
     if (nho.model && nhomCua(nho.model)) {
@@ -230,16 +251,13 @@ export function taoChonModel({ khoa, coMuc: choMuc = false, dangVien = false, do
   // ---------- Popup ----------
   function hangModel(g, p, kieuHang = dangVien ? '' : 'hang-tren') {
     const dangChon = nhomHienTai() && nhomHienTai().khoa === g.khoa;
-    const laNha = g.mucDs.some((x) => x.id === MODEL_NHA);
     let tren, duoi;
     if (kieuHang === 'hang-tren') {
       tren = g.hang;
       duoi = g.ten + (g.phuThem ? ' · ' + g.phuThem : '');
     } else {
-      tren = laNha ? 'Trợ lý nhà' : g.ten;
-      duoi = laNha
-        ? 'Trả lời việc trong nhà, câu hỏi không gửi sang model khác'
-        : g.hang + (g.phuThem ? ' · ' + g.phuThem : '');
+      tren = g.ten;
+      duoi = g.hang + (g.phuThem ? ' · ' + g.phuThem : '');
     }
     return h('button', {
       type: 'button', class: 'cm-hang' + (dangChon ? ' cm-dang-chon' : ''),
@@ -257,7 +275,7 @@ export function taoChonModel({ khoa, coMuc: choMuc = false, dangVien = false, do
     const ra = [];
     const them = (g) => { if (g && ra.length < 5 && !ra.some((x) => x.khoa === g.khoa)) ra.push(g); };
     them(nhomHienTai());
-    them(nhomCua(MODEL_NHA));
+    for (const g of nhomDs) if (laAiNha(g.modelDau.id)) them(g);
     for (const k of ganDay) them(nhomDs.find((g) => g.khoa === k));
     const hangDaCo = new Set();
     for (const g of nhomDs) {

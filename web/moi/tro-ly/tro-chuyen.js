@@ -2,7 +2,7 @@
 import { chonNhieu } from './chon-nhieu.js';
 import { taoChonModel } from './chon-model.js';
 import { h, bieuTuong, popup, bangPhai, hoi, trong, baoLoi, toast } from '../bo-phan.js';
-import { dsModel, nhanModel, chat, guiForm, goiV1, kho, MODEL_NHA, docTepBase64, nhomTheoNgay, dinhDangNgay } from './chung.js';
+import { dsModel, nhanModel, chat, guiForm, goiV1, kho, laAiNha, laRiengTu, docTepBase64, nhomTheoNgay, dinhDangNgay } from './chung.js';
 
 const GOI_Y = ['Nhà có bao nhiêu đèn?', 'Hôm nay có lịch gì?', 'Ai vừa về nhà?'];
 const KHOA_LICH_SU = 'tro-ly/lich-su';
@@ -155,7 +155,7 @@ export function ve(cho, nguCanh) {
           t._elLoi = baoLoi(t.loi, () => {
             // Thử lại bằng dữ liệu riêng của lượt lỗi và model gốc của
             // lượt đó: không ghi đè bản nháp đang soạn, nội dung từng
-            // thuộc trợ lý nhà không sang model khác.
+            // thuộc AI trong nhà không sang model khác.
             if (dangChay) { toast('Đang chờ trả lời, anh đợi lượt này xong rồi thử lại nhé.'); return; }
             const i = luot.indexOf(t);
             if (i < 0) return;
@@ -232,7 +232,7 @@ export function ve(cho, nguCanh) {
     // Lưu cả tên tệp đính kèm để mở lại vẫn thấy đã gửi gì.
     const du = {
       luot: luot.map((t) => ({
-        hoi: t.hoi, tra: t.tra, model: t.model,
+        hoi: t.hoi, tra: t.tra, model: t.model, riengTu: t.riengTu,
         dinhKem: (t.dinhKem || []).map((d) => ({ ten: d.ten, kieu: d.kieu })),
       })),
     };
@@ -264,9 +264,9 @@ export function ve(cho, nguCanh) {
   }
 
   async function docThanhTieng(chu, modelTraLoi) {
-    // Câu trả lời của trợ lý nhà là riêng tư: không chuyển sang model
+    // Câu trả lời của AI trong nhà là riêng tư: không chuyển sang model
     // đọc tiếng nói khác.
-    if (!tuDoc || !modelNoi.length || !chu.trim() || modelTraLoi === MODEL_NHA) return;
+    if (!tuDoc || !modelNoi.length || !chu.trim() || laAiNha(modelTraLoi)) return;
     dungDoc();
     const ph = phienDoc;
     acDoc = new AbortController();
@@ -334,7 +334,7 @@ export function ve(cho, nguCanh) {
       dinhKem = []; veDinhKem();
       oHoi.value = ''; oHoi.style.height = 'auto';
     }
-    const luotMoi = { hoi: cau, tra: '', model: modelGui, muc: mucGui, dinhKem: kem, dang: true };
+    const luotMoi = { hoi: cau, tra: '', model: modelGui, riengTu: laAiNha(modelGui), muc: mucGui, dinhKem: kem, dang: true };
     luot.push(luotMoi);
     veLuot(true);
     dangChay = true;
@@ -343,7 +343,7 @@ export function ve(cho, nguCanh) {
     ac = new AbortController();
     const tin = [];
     for (const t of luot.slice(0, -1)) {
-      const riengTu = t.model === MODEL_NHA;
+      const riengTu = laRiengTu(t);
       tin.push({ role: 'user', content: t.hoi, riengTu });
       if (t.tra) tin.push({ role: 'assistant', content: t.tra, riengTu });
     }
@@ -355,7 +355,7 @@ export function ve(cho, nguCanh) {
         else noiDung.push({ type: 'file', file: { filename: d.ten, file_data: d.duLieu } });
       }
     }
-    tin.push({ role: 'user', content: noiDung, riengTu: modelGui === MODEL_NHA });
+    tin.push({ role: 'user', content: noiDung, riengTu: luotMoi.riengTu });
     try {
       await chat({
         model: modelGui, muc: mucGui, tin, signal: ac.signal,
@@ -579,7 +579,7 @@ export function ve(cho, nguCanh) {
                 if (!moi) { toast('Cuộc trò chuyện không còn tồn tại.'); goHang(c); return; }
                 if (cuocId === c.id) { bang.dong(); return; }
                 chuyenCuoc(moi.id, ((moi.du && moi.du.luot) || []).map((t) => ({
-                  hoi: t.hoi, tra: t.tra, model: t.model,
+                  hoi: t.hoi, tra: t.tra, model: t.model, riengTu: t.riengTu,
                   dinhKem: (t.dinhKem || []).map((d) => ({ ten: d.ten, kieu: d.kieu })),
                 })));
                 bang.dong();
@@ -657,7 +657,7 @@ export function ve(cho, nguCanh) {
       thanBang.append(h('label', { class: 'hang', style: 'display:flex;gap:10px;align-items:center' },
         oDoc, 'Tự đọc câu trả lời thành tiếng'));
       thanBang.append(h('p', { class: 'chu-phu' },
-        'Câu trả lời của trợ lý nhà không được gửi đi đọc, để giữ riêng tư.'));
+        'Câu trả lời của AI trong nhà không được gửi đi đọc, để giữ riêng tư.'));
     } else {
       thanBang.append(h('p', { class: 'chu-phu' }, 'Chưa có trên bản này: chưa nơi nào nhận đọc thành tiếng.'));
     }

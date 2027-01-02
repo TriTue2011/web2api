@@ -1,7 +1,7 @@
 // Tab Nhạc: tạo nhạc, nghe tại chỗ, lịch sử lưu trên máy này.
 import { h, bieuTuong, oXo, popup, bangPhai, hoi, trong, baoLoi, toast, trinhPhat } from '../bo-phan.js';
 import { taoChonModel } from './chon-model.js';
-import { dsModel, chat, goiV1, kho, nhomTheoNgay, dinhDangNgay, taiBlob } from './chung.js';
+import { laAiNha, dsModel, chat, goiV1, kho, nhomTheoNgay, dinhDangNgay, taiBlob } from './chung.js';
 
 const giaTri = (o) => (o && (o.value ?? o.querySelector?.('select')?.value)) || '';
 function nhom(ds) {
@@ -96,8 +96,8 @@ export function ve(cho, nguCanh) {
     const taGoc = oTa.value;
     const ta = taGoc.trim();
     if (!ta) { toast('Anh tả bài nhạc trước đã.'); oTa.focus(); return; }
-    const m = modelsChat.find((x) => x.id !== 'tro-ly/nha');
-    if (!m) { toast('Chưa có model chat nào khác trợ lý nhà để viết lời.'); return; }
+    const m = modelsChat.find((x) => !laAiNha(x.id));
+    if (!m) { toast('Chưa có model chat nào ngoài AI trong nhà để viết lời.'); return; }
     const p = ++phienViet; acViet?.abort(); acViet = new AbortController();
     vungViet.replaceChildren(
       h('span', { class: 'chu-phu' }, 'Đang viết lời…'),

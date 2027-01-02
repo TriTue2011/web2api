@@ -95,6 +95,7 @@ fn ten_day_du(k: &str) -> &str {
         "stat_t" => "state_topic",
         "sup_clrm" => "supported_color_modes",
         "t" => "topic",
+        "uniq_id" => "unique_id",
         "temp_unit" => "temperature_unit",
         "unit_of_meas" => "unit_of_measurement",
         "val_tpl" => "value_template",
@@ -182,6 +183,8 @@ struct ThucThe {
     lenh: Vec<Lenh>,
     mau_quat: Option<String>,
     giu: bool,
+    /// Mã vật lý để lõi gộp mục trùng ở nguồn khác.
+    ma_vat_ly: Option<String>,
 }
 
 /// Loại không bao giờ cho điều khiển ở đây.
@@ -307,6 +310,7 @@ fn doc_thuc_the(loai: &str, d: &Bang, ma: &str) -> Option<ThucThe> {
         lenh,
         mau_quat: if loai == "fan" { chu(d, "command_template") } else { None },
         giu: d.get("retain") == Some(&json!(true)),
+        ma_vat_ly: chu(d, "unique_id").filter(|m| !m.is_empty()).map(|m| format!("mqtt:{loai}:{m}")),
     })
 }
 
@@ -413,6 +417,7 @@ impl So {
             return;
         }
         if let Some(tep) = &self.tep_chu_ma {
+            let du_phong = moi.clone();
             match tep.sua(|ds| {
                 for (ma, nguon) in moi {
                     ds.entry(ma).or_insert(nguon);
@@ -420,7 +425,13 @@ impl So {
                 ds.clone()
             }) {
                 Ok(ds) => self.chu_ma = ds,
-                Err(_) => tracing::warn!("Chưa lưu được nguồn sở hữu mã MQTT."),
+                Err(_) => {
+                    // Kho không ghi được: giữ chủ mã trong bộ nhớ để thiết bị tên duy nhất vẫn giữ mã cũ, không thêm hậu tố.
+                    for (ma, nguon) in du_phong {
+                        self.chu_ma.entry(ma).or_insert(nguon);
+                    }
+                    tracing::warn!("Chưa lưu được nguồn sở hữu mã MQTT.");
+                }
             }
         } else {
             self.chu_ma.extend(moi);
@@ -428,11 +439,10 @@ impl So {
     }
 }
 
-/// Chỉ tin khả dụng đã nhận trong phiên hiện tại.
+/// Nối lại mà chưa có tin khả dụng trong phiên này là «chưa rõ»: vẫn cho điều khiển,
+/// chỉ chặn khi phiên này có tin báo mất kết nối.
 fn con_song(t: &ThucThe, so: &So) -> bool {
-    let mut da_nhan = t.san_sang.iter().map(|s| so.gia_tri.get(&s.doc.chu_de).is_some_and(|v| v.3 == so.phien));
-    let du = t.san_sang.is_empty() || if t.che_do == "all" { da_nhan.all(|x| x) } else { da_nhan.any(|x| x) };
-    du && san_sang(t, so)
+    san_sang(t, so)
 }
 
 struct Mqtt {
@@ -833,6 +843,10 @@ fn san_sang(t: &ThucThe, so: &So) -> bool {
     let mut ds: Vec<(u64, bool)> = Vec::new();
     for s in &t.san_sang {
         let Some(v) = so.gia_tri.get(&s.doc.chu_de) else { continue };
+        // Tin của phiên trước không còn chứng minh được gì sau khi nối lại.
+        if v.3 != so.phien {
+            continue;
+        }
         let Some(g) = tinh_gia_tri(&v.0, s.doc.mau.as_deref()) else { continue };
         if g == s.co || g == s.khong {
             ds.push((v.2, g == s.co));
@@ -977,7 +991,14 @@ impl NguonThucThe for Mqtt {
                         }
                     }
                     let ten = if d.ten == d.ten_tb { d.ten.clone() } else { format!("{} — {}", d.ten_tb, d.ten) };
-                    json!({"id": d.id, "ten": ten, "loai": d.loai, "tinh_nang": tinh_nang, "rui_ro_mac_dinh": rui_ro, "thuoc_tinh": thuoc_tinh})
+                    let mut muc = json!({"id": d.id, "ten": ten, "loai": d.loai, "tinh_nang": tinh_nang, "rui_ro_mac_dinh": rui_ro, "thuoc_tinh": thuoc_tinh,
+                        "dung_ngay": super::home_assistant::do_thuong(&d.loai)});
+                    if let Nguon::Khai(t) = &d.nguon
+                        && let Some(ma) = &t.ma_vat_ly
+                    {
+                        muc["ma_vat_ly"] = json!(ma);
+                    }
+                    muc
                 })
                 .collect())
         })
@@ -1025,6 +1046,64 @@ mod tests {
             assert!(doc_ban_khai("homeassistant/sensor/a/config", hong.as_bytes()).is_empty());
         }
         assert!(doc_ban_khai("homeassistant/config", b"{}").is_empty());
+    }
+
+    #[test]
+    fn noi_lai_chua_ro_kha_dung_van_dieu_khien_duoc() {
+        let ds = khai("homeassistant/switch/a/config", json!({"name": "Ổ 1", "cmd_t": "nha/o1/cmd", "stat_t": "nha/o1/stat",
+            "avty_t": "nha/o1/lwt", "dev": {"name": "Ổ cắm bếp"}}));
+        let t = &ds[0].1;
+        // Phiên mới, thiết bị chỉ phát tin khả dụng không lưu giữ nên chưa nghe lại: chưa rõ, không chặn.
+        let mut so = So { phien: 2, ..So::default() };
+        assert!(con_song(t, &so));
+        // Tin báo mất của phiên trước cũng không chặn phiên này.
+        so.gia_tri.insert("nha/o1/lwt".into(), ("offline".into(), 0, 1, 1));
+        assert!(con_song(t, &so));
+        // Chỉ tin báo mất trong chính phiên này mới chặn.
+        so.gia_tri.insert("nha/o1/lwt".into(), ("offline".into(), 0, 2, 2));
+        assert!(!con_song(t, &so));
+        so.gia_tri.insert("nha/o1/lwt".into(), ("online".into(), 0, 3, 2));
+        assert!(con_song(t, &so));
+    }
+
+    #[test]
+    fn kho_khong_ghi_duoc_thiet_bi_ten_duy_nhat_giu_ma_cu() {
+        let ds = khai("homeassistant/switch/a/config", json!({"name": "Ổ 1", "cmd_t": "nha/o1/cmd", "stat_t": "nha/o1/stat",
+            "dev": {"name": "Ổ cắm bếp"}}));
+        let (ma, t) = ds.into_iter().next().unwrap();
+        // Đường kho là một thư mục: đọc/ghi sổ chủ mã đều hỏng.
+        let goc = std::env::temp_dir().join(format!("mqtt-chu-ma-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&goc);
+        std::fs::create_dir_all(&goc).unwrap();
+        let m = Mqtt {
+            id: "thu".into(),
+            tien_to: "mqtt".into(),
+            may: "localhost".into(),
+            cong: 1883,
+            user: String::new(),
+            mat_khau: String::new(),
+            dieu_khien: false,
+            cho_phep_loopback: false,
+            so: Mutex::new(So {
+                khai: BTreeMap::from([(("homeassistant/switch/a/config".to_string(), ma), Arc::new(t))]),
+                tep_chu_ma: Some(KhoTep::moi(goc.clone())),
+                ..So::default()
+            }),
+        };
+        let danh_sach = m.danh_sach();
+        assert_eq!(danh_sach.len(), 1);
+        assert_eq!(danh_sach[0].id, format!("mqtt.{}", ma_goc("Ổ cắm bếp", "Ổ 1")));
+        let _ = std::fs::remove_dir_all(goc);
+    }
+
+    #[test]
+    fn ma_vat_ly_tu_unique_id_va_uniq_id() {
+        for khai_ma in [json!({"name": "Ổ", "stat_t": "a/st", "unique_id": "abc"}), json!({"name": "Ổ", "stat_t": "a/st", "uniq_id": "abc"})] {
+            let ds = khai("homeassistant/switch/a/config", khai_ma);
+            assert_eq!(ds[0].1.ma_vat_ly.as_deref(), Some("mqtt:switch:abc"));
+        }
+        let ds = khai("homeassistant/switch/a/config", json!({"name": "Ổ", "stat_t": "a/st"}));
+        assert_eq!(ds[0].1.ma_vat_ly, None);
     }
 
     #[test]

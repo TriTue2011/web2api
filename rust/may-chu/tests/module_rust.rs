@@ -1001,13 +1001,10 @@ async fn home_assistant_liet_ke_va_dieu_khien_that() {
     }
 
     let lam = |id: &str| format!("/api/thiet-bi/home_assistant.{id}/hanh-dong");
-    // Thiết bị mới phải được quản trị xác nhận một lần rồi mới điều khiển được.
+    // Đèn và điều hòa dùng ngay; công tắc không rõ tải thì phải được quản trị xác nhận.
     let sang = json!({"hanh_dong": "chinh_sang", "tham_so": {"muc_sang": 40}});
-    assert_eq!(qt(&st, "POST", &lam("light.tran"), sang.clone()).await.0, 409);
-    for id in ["light.tran", "climate.ngu", "switch.hong"] {
-        let duong = format!("/api/thiet-bi/home_assistant.{id}/xac-nhan");
-        assert_eq!(qt(&st, "POST", &duong, json!({})).await.0, 200);
-    }
+    assert_eq!(qt(&st, "POST", &lam("switch.hong"), json!({"hanh_dong": "bat"})).await.0, 409);
+    assert_eq!(qt(&st, "POST", "/api/thiet-bi/home_assistant.switch.hong/xac-nhan", json!({})).await.0, 200);
     let (ma, v) = qt(&st, "POST", &lam("light.tran"), sang).await;
     assert_eq!(ma, 200, "{v}");
     assert_eq!(gia.lan("/api/services/light/turn_on"), vec![json!({"entity_id": "light.tran", "brightness_pct": 40})]);

@@ -81,6 +81,8 @@ Mỗi thực thể do module trả về phải có cấu trúc từ điển:
   - `"ghi"`: Thao tác thông thường (bật, tắt, đổi trạng thái công tắc/đèn).
   - `"nguy_hiem"`: Thao tác có tính chất rủi ro cao (mở khoá cửa, khởi động lại hệ thống mạng, xoá dữ liệu).
   - **Nguyên tắc ĐÓNG KHI LỖI**: Nếu module không khai `rui_ro_mac_dinh` hoặc khai mức lạ/không hợp lệ, lõi tự động coi là `"nguy_hiem"` (yêu cầu phê duyệt khi khách gọi). Module muốn hạ mức rủi ro phải chủ động khai báo tường minh `"doc"` hoặc `"ghi"`.
+  - **`dung_ngay: true`** (tuỳ chọn): đồ thường ngày hoặc công cụ chỉ tra cứu, tính toán, không bắt quản trị xác nhận từng mục. Đừng khai cho mục chạm dữ liệu riêng (trí nhớ, chi tiêu, ai ở nhà) hay thiết bị không rõ tải. Lõi bỏ qua với mục `nguy_hiem` và mục của bên thứ ba.
+  - **`lo_dien`** (tuỳ chọn, chỉ bản Rust): `false` để trợ lý không đếm, không liệt kê mục này cùng các mục cùng loại; bỏ trống thì lõi theo mặc định từng loại. Quản trị đặt lại được, và không phải phân quyền.
 - **Tính năng (`tinh_nang`) và Lược đồ tham số**:
   - Mỗi phần tử có thể là chuỗi tên hành động (vd `"bat"`) hoặc đối tượng khai báo chi tiết kèm lược đồ tham số:
     ```json
