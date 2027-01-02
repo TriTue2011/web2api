@@ -220,6 +220,7 @@ async fn khoa_khach_khong_nhin_ca_nha_va_khong_chay_kich_ban() {
         ("canh_bao", "dat_noi_nhan", json!({"noi_nhan": "kenh-gia/chu"})),
         ("ngoi_nha", "co_nguoi", json!({})),
         ("ngoi_nha", "mat_ket_noi", json!({})),
+        ("ngoi_nha", "pin", json!({})),
         ("ngoi_nha", "chan_doan", json!({"thiet_bi": "gia.den"})),
     ] {
         let duong = format!("/api/thiet-bi/nhatienich.{muc}/hanh-dong");

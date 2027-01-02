@@ -1,0 +1,114 @@
+/* Kiểu riêng của trang camera; kiểu dùng chung ở moi/kieu.css */
+/* Trang Camera: lưới ảnh chụp, danh sách, sự kiện, popup, nói qua camera. */
+.cam-trang{display:flex;flex-direction:column;gap:12px;min-width:0}
+.cam-hang-tren{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
+.cam-hang-tren .o-xo{flex:none;width:auto}
+.cam-hang-tren select{max-width:100%;text-overflow:ellipsis}
+.cam-hang-tren input[type="search"]{flex:1;min-width:140px;width:auto}
+.cam-than{display:flex;flex-direction:column;gap:12px;min-width:0}
+.cam-luoi{display:grid;grid-template-columns:repeat(var(--cam-cot,2),minmax(0,1fr));gap:12px}
+.cam-o{position:relative;aspect-ratio:16/9;border:1px solid var(--vien);border-radius:16px;overflow:hidden;background:var(--o);cursor:pointer;min-width:0;container-type:inline-size}
+.cam-o-lon{grid-column:span 2;grid-row:span 2}
+.cam-anh-o{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.cam-o-trong{display:flex;align-items:center;justify-content:center;color:var(--phu);background:var(--o)}
+.cam-o>.cam-o-trong{position:absolute;inset:0}
+/* Ô lỗi máy tính: biểu tượng, dòng chữ, nút Thử lại xếp giữa ô theo
+   chiều dọc, không khung đỏ, không đè nhau; chừa chỗ nhãn tên ở đáy. */
+.cam-o-loi{position:absolute;inset:0;display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;padding:12px 12px 40px;font-size:14px;color:var(--chu);text-align:center}
+.cam-o-loi svg{color:var(--phu);flex:none}
+.cam-o-loi span{display:block;max-width:100%;overflow-wrap:anywhere}
+/* Nhãn lỗi nhỏ trên ảnh cũ còn giữ được: không che ảnh và tên. */
+.cam-loi-nho{position:absolute;left:8px;top:8px;max-width:calc(100% - 16px);padding:4px 8px;border-radius:8px;background:var(--nen-loi);border:1px solid var(--do);color:var(--chu);font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Ô lỗi điện thoại: biểu tượng máy quay gạch chéo, không khung tràn. */
+.cam-o-loi-dt{position:relative}
+.cam-o-loi-dt::after{content:"";position:absolute;left:50%;top:50%;width:44px;height:2px;background:var(--phu);transform:translate(-50%,-50%) rotate(-45deg);border-radius:2px}
+.cam-nhan-o{position:absolute;left:0;right:0;bottom:0;display:flex;gap:8px;align-items:center;padding:6px 10px;background:var(--phu-man);color:#fff;font-size:14px}
+.cam-ten-o{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cam-gio-o{flex:none;font-variant-numeric:tabular-nums}
+.cam-nut-o{position:absolute;top:8px;right:8px;display:flex;gap:8px;opacity:0;pointer-events:none}
+.cam-o:hover .cam-nut-o,.cam-o:focus-within .cam-nut-o{opacity:1;pointer-events:auto}
+.cam-chu-nut-o{white-space:nowrap}
+/* Ô hẹp không đủ hai nhãn: nút chỉ biểu tượng, vẫn có aria-label. */
+@container (max-width:280px){
+  .cam-chu-nut-o{display:none}
+  .cam-nut-o .nut{width:44px;min-width:44px;padding:0}
+}
+.cam-thanh-trang{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
+.cam-thanh-trang:empty{display:none}
+.cam-thanh-trang .nut[aria-current="page"]{background:var(--nhan);border-color:var(--nhan);color:var(--chu-nhan)}
+.cam-danh-sach{display:flex;flex-direction:column}
+.cam-hang-danh-sach{display:flex;align-items:center;gap:12px;min-height:52px;padding:6px 0;border:0;border-bottom:1px solid var(--vien);background:transparent;color:var(--chu);cursor:pointer;text-align:left;min-width:0;width:100%}
+/* Vùng chữ của hàng danh sách co được và xuống dòng: tên một dòng,
+   cảnh báo/lỗi ở dòng dưới đọc trọn, không bị cắt ở màn hẹp. */
+.cam-chu-danh-sach{display:flex;flex:1 1 auto;flex-direction:column;justify-content:center;gap:2px;min-width:0}
+.cam-anh-nho{width:72px;height:44px;object-fit:cover;border-radius:8px;flex:none}
+/* Tên co theo chữ, cảnh báo đứng ngay sau tên, giờ sát lề phải thẳng cột. */
+.cam-ten-danh-sach{display:block;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cam-canh-bao-gan{display:block;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.cam-gio-danh-sach{flex:none;margin-left:auto;text-align:right;font-variant-numeric:tabular-nums}
+.cam-tieu-de-ngay{font-size:18px;font-weight:650;margin:8px 0 0}
+.cam-hang-su-kien{display:flex;align-items:center;gap:12px;height:52px;min-height:52px;padding:0 4px;border:0;border-bottom:1px solid var(--vien);background:transparent;color:var(--chu);cursor:pointer;text-align:left;min-width:0;width:100%}
+.cam-hang-su-kien svg{color:var(--nhan-chu);flex:none}
+.cam-loai-su-kien{flex:none;max-width:40%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cam-ten-su-kien{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cam-dong-bao-loi{margin:0;padding:10px 12px;border:1px solid var(--do);border-radius:12px;background:var(--nen-loi);color:var(--chu);font-size:14px;overflow-wrap:anywhere}
+dialog.popup.cam-popup{width:66vw;max-width:66vw}
+.cam-popup-than{display:flex;flex-direction:column;gap:12px;min-width:0;container-type:inline-size}
+.cam-gio-popup{font-variant-numeric:tabular-nums;white-space:nowrap}
+.cam-vung-anh{position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:var(--o)}
+.cam-anh-lon{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block}
+.cam-vung-anh:fullscreen{border-radius:0;background:var(--nen)}
+/* Phóng kín bằng CSS khi trình duyệt không cho div toàn màn hình. */
+.cam-vung-anh.cam-phong-kin{position:fixed;inset:0;z-index:90;width:100vw;height:100dvh;aspect-ratio:auto;border-radius:0;background:var(--nen)}
+/* Điều khiển trong lớp phóng: luôn trên ảnh và chạm được. */
+.cam-lop-phong{position:absolute;left:12px;right:12px;bottom:12px;z-index:2;display:flex;flex-direction:column;gap:8px;align-items:stretch}
+.cam-lop-phong[hidden]{display:none}
+.cam-lop-phong>.nut{align-self:flex-end}
+.cam-lop-phong .cam-dai-noi{background:var(--the);border:1px solid var(--vien);border-radius:12px;padding:8px}
+.cam-loi-popup{margin:0}
+.cam-hang-nut{display:flex;gap:8px;flex-wrap:wrap}
+.cam-hang-nut .nut{flex:1;min-width:0;padding:0 10px}
+/* Popup hẹp (kể cả máy tính 820–900px): nút chỉ biểu tượng. */
+@container (max-width:760px){
+  .cam-hang-nut .nut{flex:none;width:44px;min-width:44px;padding:0}
+  .cam-hang-nut .cam-nut-noi{flex:1 1 100%;width:auto}
+  .cam-chu-nut-popup{display:none}
+  .cam-hang-nut .cam-nut-noi .cam-chu-nut-popup{display:inline}
+}
+.cam-canh-bao-popup{display:flex;flex-direction:column}
+.cam-canh-bao-popup:empty{display:none}
+.cam-dong-canh-bao{display:flex;align-items:center;gap:10px;min-height:44px;padding:4px 0;border-bottom:1px solid var(--vien);min-width:0}
+.cam-dong-canh-bao svg{color:var(--nhan-chu);flex:none}
+.cam-loai-canh-bao{flex:1;min-width:0;overflow-wrap:anywhere}
+.cam-hang-loc select{min-height:44px}
+/* Nút đóng/quay lại do khung popup lo ở mọi khổ màn; trang camera
+   không tự ẩn hiện hai nút này nữa. */
+@media (max-width:767px){
+  .cam-hang-tren{flex-wrap:nowrap}
+  .cam-hang-tren .o-xo{flex:1;min-width:0;width:auto}
+  .cam-hang-tren .o-xo select{flex:1;min-width:0}
+  .cam-hang-tren select{flex:1;min-width:0}
+  .cam-hang-tren input[type="search"]{flex:1 1 100%;min-width:0}
+  .cam-hang-loc{flex-wrap:wrap}
+  .cam-hang-loc input[type="search"]{flex:1 1 100%}
+  .cam-hang-loc select{flex:1 1 0;min-width:0;min-height:44px}
+  /* Điện thoại 1 hoặc 2 cột theo lựa chọn đã nhớ, không bốn cột. */
+  .cam-luoi{grid-template-columns:repeat(var(--cam-cot-dt,2),minmax(0,1fr));gap:8px}
+  .cam-luoi:has(>.cam-o:only-child){grid-template-columns:minmax(0,1fr)}
+  .cam-o-lon{grid-column:span 2;grid-row:auto}
+  /* Màn hẹp: bỏ hai nút trong ô, bấm ô đã mở popup, tên đủ chỗ. */
+  .cam-nut-o{display:none}
+  /* Hàng nút popup chỉ biểu tượng kèm aria-label; Nói rộng hết hàng dưới. */
+  .cam-hang-nut .nut{flex:none;width:44px;min-width:44px;padding:0}
+  .cam-hang-nut .cam-nut-noi{flex:1 1 100%;width:auto}
+  .cam-chu-nut-popup{display:none}
+  .cam-hang-nut .cam-nut-noi .cam-chu-nut-popup{display:inline}
+  /* Thanh đang nói gọn một hàng, Kết thúc không rơi xuống dưới. */
+  .cam-dai-noi{flex-wrap:nowrap}
+  .cam-chu-dang-noi{min-width:0;white-space:nowrap}
+  .cam-dai-noi .nut{flex:none;padding:0 10px;white-space:nowrap}
+  .cam-anh-nho{width:60px;height:40px}
+}
+@media (pointer:coarse){
+  .cam-nut-o{display:none}
+}

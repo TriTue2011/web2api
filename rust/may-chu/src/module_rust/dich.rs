@@ -441,7 +441,7 @@ impl NguonThucThe for Dich {
         let lv = chu("Lĩnh vực; để trống là chung", 50);
         // Văn bản đem dịch có thể là thư riêng: không vào nhật ký.
         let vb = json!({"type": "string", "minLength": 1, "maxLength": VAN_BAN_TOI_DA, "bi_mat": true, "description": "Văn bản cần dịch"});
-        let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": rui_ro, "tinh_nang": tn});
+        let muc = |ma: &str, ten: &str, rui_ro: &str, tn: Value| json!({"id": format!("{}.{ma}", self.tien_to), "ten": ten, "loai": "cong_cu", "rui_ro_mac_dinh": rui_ro, "tinh_nang": tn, "dung_ngay": rui_ro == "doc"});
         let ds = vec![
             muc("dich_thuat", "Dịch văn bản và tra từ", "doc", json!([
                 hd("dich", "Dịch văn bản, giữ nguyên mã, link và Markdown; tiếng Việt mặc định sang tiếng Anh, tiếng khác sang tiếng Việt", json!({"van_ban": vb,

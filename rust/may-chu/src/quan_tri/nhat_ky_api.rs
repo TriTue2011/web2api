@@ -381,7 +381,13 @@ fn danh_sach_kenh_blocking(state: &AppState) -> std::io::Result<Vec<Value>> {
                         .entry(k.to_string())
                         .or_insert_with(|| (0_u64, luc.to_string()));
                     entry.0 = entry.0.saturating_add(1_u64);
-                    if luc > entry.1.as_str() {
+                    // So mốc thời gian thật, không so từ điển: «Z» lớn hơn «.» nên chuỗi không có phần lẻ bị coi là mới hơn.
+                    let moi_hon = match (parse_iso_utc_micros(luc), parse_iso_utc_micros(&entry.1)) {
+                        (Some(a), Some(b)) => a > b,
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if moi_hon {
                         entry.1 = luc.to_string();
                     }
                 }
@@ -894,6 +900,19 @@ mod kiem {
 
         fs::remove_dir(p).unwrap();
         assert!(kiem_tra_chuoi_blocking(&state).is_ok());
+    }
+
+    #[tokio::test]
+    async fn lan_cuoi_cua_kenh_so_theo_moc_thoi_gian_khong_so_chuoi() {
+        let (_tam, state, thu_muc) = nhat_ky_thu();
+        fs::write(
+            thu_muc.join("nhat_ky.jsonl"),
+            "{\"kenh\":\"thu\",\"luc\":\"2024-01-01T00:00:00.500Z\"}\n{\"kenh\":\"thu\",\"luc\":\"2024-01-01T00:00:00Z\"}\n",
+        ).unwrap();
+        let ds = danh_sach_kenh_blocking(&state).unwrap();
+        assert_eq!(ds.len(), 1);
+        assert_eq!(ds[0]["so_dong"], 2);
+        assert_eq!(ds[0]["lan_cuoi"], "2024-01-01T00:00:00.500Z");
     }
 
     #[tokio::test]

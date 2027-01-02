@@ -353,9 +353,17 @@ pub async fn v1_models_dispatch(State(state): State<AppState>, req: Request) -> 
     let mut snap = kho::nap_snapshot_va_model(&state.cau_hinh.data_dir);
     state.nha_cung_cap.gop_vao_snapshot(&mut snap);
     let mut data = tao_danh_sach_models(&snap, &danh_tinh);
-    // Model riêng của module vào SAU khi danh sách chung (kể cả combo) đã dựng xong, và chỉ cho quản trị.
+    // Cờ «trong nhà» tính tươi theo địa chỉ thật của máy, chỉ cho quản trị; mục khác không có trường này.
     if danh_tinh.loai == LoaiNguoiGoi::QuanTri {
-        data.extend(crate::v1_model_module::muc_models(&state));
+        for may in snap.tu_xa.values() {
+            if !crate::v1_model_module::may_trong_nha(may).await {
+                continue;
+            }
+            let tien_to = format!("{}/", may.tien_to);
+            for muc in data.iter_mut().filter(|m| m["id"].as_str().is_some_and(|id| id.starts_with(&tien_to))) {
+                muc["trong_nha"] = Value::Bool(true);
+            }
+        }
     }
     (
         StatusCode::OK,
@@ -618,11 +626,11 @@ pub(crate) async fn chay_chat(state: &AppState, yc: YeuCauJson) -> Response {
         }
     };
 
-    // Model do module cung cấp riêng (trợ lý nhà): chỉ quản trị khớp mã mới vào đây; còn lại đi đường thường, nơi nó là model lạ.
+    // Trợ lý nhà: quản trị gọi mã `tro-ly/nha`, hoặc phiên web quản trị chọn model trong nhà với tin cuối chỉ có chữ.
     // Đứng TRƯỚC bước đổi tệp thành chữ: chữ trong tệp của người khác mà nhập vào lời chủ nhà thì thành lệnh điều khiển nhà. Còn là
-    // khối tệp thì model này từ chối.
-    if let Some(m) = crate::v1_model_module::tim(state, &danh_tinh, &than) {
-        return crate::v1_model_module::tra_loi(m, &danh_tinh, &than, stream, giu, nhip).await;
+    // khối tệp thì model này từ chối, câu kèm ảnh/tệp chọn model trong nhà thì đi thẳng vào model đó.
+    if let Some((m, model)) = crate::v1_model_module::tim(state, &snap, &danh_tinh, &than).await {
+        return crate::v1_model_module::tra_loi(m, &model, &danh_tinh, &than, stream, giu, nhip).await;
     }
     let mut than = match crate::tep_dinh_kem::doi_thanh_chu(than).await {
         Ok(t) => t,
@@ -867,8 +875,9 @@ async fn goi_tu_xa(
     if la_ip_cong_khai_hop_le(resolved_ip, false) {
         (than, bang) = crate::rieng_tu::loc_tu_xa(state, duong_cuoi == "chat/completions", than).await?;
     } else {
-        // Không công khai chưa chắc là trong nhà (dải nhà mạng, liên kết cục bộ): lượt đã khoá chỉ được tới mạng nhà.
-        crate::rieng_tu::chi_trong_nha::kiem_dich(crate::module_rust::trong_mang_nha(resolved_ip))?;
+        // Không công khai chưa chắc là trong nhà (dải nhà mạng, liên kết cục bộ), và máy trong mạng nhà cũng có thể chỉ là cầu nối
+        // sang AI ngoài: lượt đã khoá chỉ được tới máy quản trị khai là AI tại nhà.
+        crate::rieng_tu::chi_trong_nha::kiem_dich(tx.la_nut_gpu && crate::module_rust::trong_mang_nha(resolved_ip))?;
     }
 
     // Bỏ tiền tố `<tien_to>/` trong `model`, giữ nguyên mọi trường lạ (như `thought_signature`).
