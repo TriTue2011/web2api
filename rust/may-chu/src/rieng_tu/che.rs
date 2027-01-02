@@ -758,6 +758,8 @@ pub(crate) fn an_bi_mat(s: &str) -> String {
 fn thay(r: &Regex, s: &str, mut f: impl FnMut(&Captures<'_>, &str) -> Option<String>, bien: usize) -> String {
     let mut ra = String::with_capacity(s.len());
     let mut i = 0;
+    // Ngữ cảnh chỉ cần vài chữ liền trước, không chép cả đoạn đầu cho từng chỗ khớp.
+    let dau_gan = |m: usize| (m.saturating_sub(64)..=m).find(|&d| s.is_char_boundary(d)).unwrap_or(m);
     for c in r.captures_iter(s) {
         let Some(m) = c.get(0) else { continue };
         let dinh = |x: Option<char>| x.is_some_and(char::is_alphanumeric);
@@ -765,7 +767,7 @@ fn thay(r: &Regex, s: &str, mut f: impl FnMut(&Captures<'_>, &str) -> Option<Str
         let mut truoc = s[..m.start()].chars().rev();
         let dinh_truoc = dinh(truoc.next()) && !(truoc.next() == Some('\\') && s[..m.start()].ends_with(['n', 'r', 't', 'f', 'b']));
         let dung_rieng = !dinh_truoc && !dinh(s[m.end()..].chars().next());
-        if (bien == 0 || dung_rieng) && let Some(moi) = f(&c, &s[..m.start()]) {
+        if (bien == 0 || dung_rieng) && let Some(moi) = f(&c, &s[dau_gan(m.start())..m.start()]) {
             ra.push_str(&s[i..m.start()]);
             ra.push_str(&moi);
             i = m.end();

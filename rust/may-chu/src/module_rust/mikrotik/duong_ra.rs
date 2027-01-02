@@ -220,14 +220,15 @@ impl Tay<'_> {
                         continue;
                     }
                     let ma_luat = ma(m)?;
-                    self.ghi(LenhGhi::DanhDauDat(ma_luat, true)).await?;
+                    // Đánh dấu trước khi gửi: router có thể đã làm rồi mới trả lỗi.
                     *da_gui = true;
+                    self.ghi(LenhGhi::DanhDauDat(ma_luat, true)).await?;
                 }
                 so += 1;
             } else if !dung_sai(m, "disabled") {
                 let ma_luat = ma(m)?;
-                self.ghi(LenhGhi::DanhDauDat(ma_luat, false)).await?;
                 *da_gui = true;
+                self.ghi(LenhGhi::DanhDauDat(ma_luat, false)).await?;
             }
         }
         if bat && !luat.is_empty() {
@@ -240,8 +241,8 @@ impl Tay<'_> {
         // Luật đi kèm (ép cỡ gói) chỉ có ích khi đường đang chạy; tắt đường thì để nguyên, vô hại.
         for m in dau.iter().filter(|m| bat && chu(m, "action") != "mark-routing" && chu(m, "out-interface") == cong && dung_sai(m, "disabled")) {
             let ma_luat = ma(m)?;
-            self.ghi(LenhGhi::DanhDauDat(ma_luat, true)).await?;
             *da_gui = true;
+            self.ghi(LenhGhi::DanhDauDat(ma_luat, true)).await?;
         }
         Ok((so, giu))
     }
@@ -249,8 +250,8 @@ impl Tay<'_> {
     async fn dat_giao_dien(&mut self, cong: &str, bat: bool, da_gui: &mut bool) -> Result<(), String> {
         for g in self.doc(Lenh::GiaoDienWg).await?.iter().filter(|g| chu(g, "name") == cong) {
             let ma_giao_dien = ma(g)?;
-            self.ghi(LenhGhi::WgDat(ma_giao_dien, bat)).await?;
             *da_gui = true;
+            self.ghi(LenhGhi::WgDat(ma_giao_dien, bat)).await?;
         }
         Ok(())
     }
@@ -264,8 +265,8 @@ impl Tay<'_> {
         if !so.is_empty() {
             for n in self.doc(Lenh::Nat).await?.iter().filter(|n| la_nat_da_mo(chu(n, ".id"), dung_sai(n, "disabled"), &so)) {
                 let ma_nat = ma(n)?;
-                self.ghi(LenhGhi::NatDat(ma_nat, false)).await?;
                 *da_gui = true;
+                self.ghi(LenhGhi::NatDat(ma_nat, false)).await?;
             }
             match std::fs::remove_file(&tep) {
                 Ok(()) => {}

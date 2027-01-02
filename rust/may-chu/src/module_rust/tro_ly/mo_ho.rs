@@ -49,15 +49,14 @@ pub(super) fn khop_nhanh(cau: &str, muc: &[Muc]) -> Option<(usize, usize)> {
     }
     let tu = super::tach_tu(cau);
     // Câu có dấu gọi đúng tên một mục ẩn («đèn sàn») mà mục lộ diện chỉ trùng khi bỏ dấu («đèn sân») thì để AI lo, không bật nhầm.
-    // Mục lộ diện trùng đúng cả dấu với mục ẩn thì vẫn làm nhanh như cũ.
+    // Câu cũng gọi đúng dấu một mục lộ diện («bật đèn phòng khách» khi có mục ẩn tên «Phòng khách») thì vẫn làm nhanh như cũ.
     let tu_dau = tach_tu_dau(cau);
-    let ten_dau = |m: &Muc| m.get("ten").and_then(Value::as_str).map(tach_tu_dau).unwrap_or_default();
-    if !cau.is_ascii()
-        && muc.iter().filter(|m| !thiet_bi::lo_dien(m)).any(|m| {
-            let t = ten_dau(m);
-            !t.is_empty() && t.iter().all(|x| tu_dau.contains(x)) && !muc.iter().filter(|v| thiet_bi::lo_dien(v)).any(|v| ten_dau(v) == t)
-        })
-    {
+    let goi_dung_dau = |m: &Muc| {
+        let t = m.get("ten").and_then(Value::as_str).map(tach_tu_dau).unwrap_or_default();
+        !t.is_empty() && t.iter().all(|x| tu_dau.contains(x))
+    };
+    let goi_muc = |lo: bool| muc.iter().filter(|m| thiet_bi::lo_dien(m) == lo).any(goi_dung_dau);
+    if !cau.is_ascii() && goi_muc(false) && !goi_muc(true) {
         return None;
     }
     let mut chon = None;
@@ -515,6 +514,8 @@ mod tests {
         let m = vec![muc("Đèn sân", true), muc("Đèn sàn", false)];
         assert_eq!(khop_nhanh("bật đèn sàn", &m), None, "để AI lo, không bật đèn sân");
         assert_eq!(khop_nhanh("bật đèn sân", &m), Some((0, 0)));
+        let m = vec![muc("Đèn bàn học", true), muc("Bàn học", false)];
+        assert_eq!(khop_nhanh("bật đèn bàn học", &m), Some((0, 0)), "mục ẩn có tên nằm trong tên đèn không làm chậm câu gọi đúng đèn");
     }
 
     #[test]

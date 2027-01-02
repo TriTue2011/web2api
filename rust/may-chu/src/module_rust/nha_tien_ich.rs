@@ -228,7 +228,11 @@ impl Kho {
         }
         for _ in 0..can {
             if let Some(i) = self.hang_doi.iter().position(|t| t.muc < 2) {
-                self.hang_doi.remove(i);
+                let bo = self.hang_doi.remove(i);
+                // Tin bỏ chưa tới người dùng: lần báo sau của chuyện ấy phải được gửi, không gom vào tin này.
+                if let Some(c) = bo.khoa.as_ref().and_then(|k| self.canh_bao.get_mut(k)) {
+                    c.luc_bao = 0;
+                }
             }
         }
         Ok(())

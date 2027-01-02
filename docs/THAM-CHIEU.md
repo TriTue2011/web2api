@@ -5418,6 +5418,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/kenh-vao/nguoi` | Có | Danh sách người trong sổ phân quyền kênh vào |
 | `PUT /api/kenh-vao/nguoi` | Có | Thêm hoặc sửa vai trò của một người trong sổ phân quyền (`module`, `nguoi_id`, `vai`, `ten`) |
 | `DELETE /api/kenh-vao/nguoi/{module}/{nguoi_id}` | Có | Xoá một người khỏi sổ phân quyền kênh vào |
+| `GET /api/quyen/bang` | Có | Mọi ô quyền cấp được: các tab của lõi và một ô `module.<id>` cho mỗi module chưa thuộc tab nào |
 | `GET /api/kenh-vao/la` | Có | Danh sách người lạ gần đây nhắn tin tới bot |
 | `GET /api/kenh-vao/lenh` | Có | Danh sách các lệnh đã đăng ký trong lõi kèm vai tối thiểu |
 | `GET /api/kenh-vao/trang-thai` | Có | Thống kê số liệu kênh vào: `nhan`, `trung`, `vuot_han`, `tu_choi`, `lenh_chay`, `loi_kho` |

@@ -85,6 +85,7 @@ impl DaKiem for KiemNguon {
     fn danh_dau_trung(&self, so: &mut So) {
         // Hai tài khoản trùng nhãn nên không chuyển mã được; mã mới đã xác nhận thì
         // chuyện theo nhãn cũ là cùng một chuyện, cảm biến chỉ đếm mã mới.
+        so.values_mut().for_each(|c| c.an = false);
         for (nhan, ma) in &self.loi_theo_nhan {
             if so.get(ma).is_some_and(|c| c.xac_nhan())
                 && let Some(c) = so.get_mut(nhan)

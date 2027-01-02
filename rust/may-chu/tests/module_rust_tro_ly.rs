@@ -174,6 +174,10 @@ impl NhaCungCapChat for Ai {
         } else if tat_ca.starts_with("Xem câu trả lời dưới đây của người giúp việc.") {
             assert_eq!(tin.len(), 1);
             self.dap_hua_sau.lock().expect("khoá").pop_front().unwrap_or(r#"{"chu_hua":"","hua":false}"#).to_string()
+        } else if tat_ca.starts_with("Dưới đây là câu nhờ của một người") {
+            assert_eq!(tin.len(), 1);
+            let thieu = tat_ca.contains("bên dưới ạ.»");
+            json!({"phan_da_nho": "", "co_san": !thieu}).to_string()
         } else if tat_ca.starts_with("Người trong nhà nhờ máy làm một việc với") {
             assert_eq!(tin.len(), 1);
             (*self.dap_viec_gon.lock().expect("khoá")).to_string()
@@ -2070,6 +2074,18 @@ async fn dung_nguyen_gui_nguyen_van_y_kien() {
     let r = c.nhan("chu", "viết mã thử giúp em").await;
     assert!(r.contains(y_kien), "{r}");
     assert!(r.ends_with("(Em có hỏi thêm AI ngoài.)"), "{r}");
+}
+
+#[tokio::test]
+async fn bao_gui_ben_duoi_ma_khong_kem_thi_gui_ban_cua_ai_ngoai() {
+    let y_kien = "Ngày 1: cháo cá. Ngày 2: súp gà.";
+    for (dap, co) in [("Em gửi thực đơn bên dưới ạ.", true), ("Ngày 1 ăn cháo, ngày 2 ăn súp ạ.", false)] {
+        let c = Canh::dung(json!({"model_phu": "gia/mot"}), move |_, _| json!({"tra_loi": dap})).await;
+        chon_khong(&c);
+        *c.ai.dap_phu.lock().expect("khoá") = y_kien;
+        let r = c.nhan("chu", "lập thực đơn hai ngày cho bé").await;
+        assert_eq!((r.contains(y_kien), r.contains(dap)), (co, !co), "{r}");
+    }
 }
 
 #[tokio::test]

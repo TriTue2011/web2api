@@ -488,8 +488,11 @@ pub fn noi_tiep(ds: &mut [Tach]) {
         }
         let phut = |t: &Tach, gio: u32| phut_buoi(gio, i64::from(t.phut.unwrap_or(0)), t.kem, buoi);
         if gio <= 12 && phut(t, gio) > phut(tr, gio_tr) {
-            (t.buoi, t.ngay, t.lap) = (Some(buoi), tr.ngay.clone(), tr.lap.clone());
-        } else if (1..=11).contains(&gio) && phut(t, gio) <= phut(tr, gio_tr) {
+            (t.buoi, t.ngay, t.lap) = (Some(buoi), tr.ngay.clone().or(t.ngay.take()), tr.lap.clone());
+        } else if (1..=11).contains(&gio) && phut_buoi(gio, i64::from(t.phut.unwrap_or(0)), t.kem, Buoi::Chieu) > phut(tr, gio_tr) {
+            // «9h sáng mai họp, 3h đón con»: trong ngày ấy chỉ 3h chiều là tới sau.
+            (t.buoi, t.ngay, t.lap) = (Some(Buoi::Chieu), tr.ngay.clone().or(t.ngay.take()), tr.lap.clone());
+        } else if (1..=11).contains(&gio) {
             t.hoi_buoi = true;
             if t.ngay.is_none() {
                 t.ngay = tr.ngay.clone();
@@ -647,7 +650,7 @@ pub fn tinh(t: &Tach, cau: &str, truoc: Option<&Ngay>, bay_gio: i64) -> Moc {
                     luc_cua(dinh.dau, p).is_some_and(|luc| luc <= bay_gio)
                 }));
         if da_qua {
-            return hoi("Tháng âm này chỉ có 29 ngày và mốc đó đã qua rồi ạ, em nhắc ngày 30 tháng này năm sau được không ạ?".into());
+            return hoi("Tháng âm này chỉ có 29 ngày và mốc đó đã qua rồi ạ, ngày nào ạ?".into());
         }
         return hoi(format!("Tháng âm này chỉ có 29 ngày, em nhắc {} được không ạ?", ta_ngay(dinh.dau, true)));
     }
@@ -1012,7 +1015,7 @@ mod tests {
         // 05/02/2027 là 29 tháng Chạp thay cho 30; gửi lúc 21:00 hôm ấy cho 8h tối thì mốc 29 đã qua.
         let t = doc_tach(&json!({"gio": 8, "buoi": "tối", "ngay": {"kieu": "ngày", "ngay": 30, "thang": 12, "am": true}, "noidung": "cúng"})).expect("tách");
         match tinh(&t, "30 Tết 8h tối cúng", None, gio("2027-02-05 21:00")) {
-            Moc::Hoi(h) => assert!(h.contains("năm sau") && !h.contains("05/02/2027"), "{h}"),
+            Moc::Hoi(h) => assert!(h.contains("đã qua") && !h.contains("05/02/2027"), "{h}"),
             Moc::Du { luc, .. } => panic!("phải hỏi, lại ra mốc {}", ta_moc(luc, true)),
         }
     }
@@ -1096,6 +1099,16 @@ mod tests {
             "9h tối nay tắt đèn, 6h tắt quạt",
         );
         assert!(matches!(&m[1], Moc::Hoi(h) if h.contains("6 giờ sáng hay")), "{:?}", m[1]);
+        // Giờ trước buổi sáng: chỉ 3 giờ chiều là tới sau, không hỏi thừa và vẫn là ngày mai.
+        let m = moc(
+            json!([{"gio": 9, "buoi": "sáng", "ngay": {"kieu": "mai"}, "noidung": "họp"}, {"gio": 3, "noidung": "đón con"}]),
+            "9h sáng mai họp, 3h đón con",
+        );
+        assert_eq!(m[1], Moc::Du { luc: gio("2027-01-02 15:00"), lap: Lap::Mot, am: false });
+        // Giờ trước không nói ngày, giờ sau nói «hôm nay»: không được đẩy sang ngày mai.
+        let mut ds: Vec<Tach> = [json!({"gio": 9, "buoi": "tối", "noidung": "a"}), json!({"gio": 10, "ngay": {"kieu": "hôm nay"}, "noidung": "b"})].iter().map(|x| doc_tach(x).expect("tách")).collect();
+        noi_tiep(&mut ds);
+        assert!(matches!(tinh(&ds[1], "9h tối a, 10h hôm nay b", None, gio("2027-01-01 23:00")), Moc::Hoi(_)));
     }
 
     #[test]
