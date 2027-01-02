@@ -444,6 +444,16 @@ tin = {
 - **Người lạ (`la`)**: Không được thực thi lệnh, không nhận phản hồi (tránh kẻ lạ dò bot). Lõi tự động ghi nhận vào sổ «người lạ gần đây» (trần 200 người) và gửi 1 tin cảnh báo duy nhất tới đích báo của sổ thiết bị.
 - Quyền chỉ được cấp qua API quản trị (`/api/kenh-vao/nguoi`). Không có lệnh chat nào có quyền thay đổi vai trò.
 
+### 12.2b. Mục của module thuộc tab quyền nào (`quyen_tab`)
+Người được chủ nhà cấp quyền theo từng tab. Module khai trong `manifest.json` để mục của mình đi theo đúng tab:
+```json
+"quyen_tab": {"loai:light": "nha.theo_phong", "cung_may:nguoi": null, "*": "nha.theo_phong"}
+```
+- Khai một chuỗi là mọi mục vào một tab. Khai đối tượng thì tra lần lượt: mã mục, `cung_may:<giá trị>`, `loai:<loại>`, `*`. Giá trị `null` là chỉ quản trị.
+- Đã khai mà mục không khớp khoá nào, hay mã tab lạ, thì mục đó đóng với mọi người trừ quản trị.
+- Không khai gì: module có ô quyền riêng `module.<id>`, mặc định tắt, tự hiện ở `GET /api/quyen/bang`. Không phải sửa lõi hay web.
+- `cung_may` là trường tuỳ chọn của một mục: `nguoi` khi nằm chung máy với điện thoại của ai đó, `camera` khi nằm chung máy với camera. Chưa biết chắc thì khai `nguoi`.
+
 ### 12.3. Khai báo hỏi vòng (`hoi_vong`) trong manifest
 Module cần kéo tin định kỳ (ví dụ Telegram khi không có HTTPS công khai) khai trong `manifest.json`:
 ```json

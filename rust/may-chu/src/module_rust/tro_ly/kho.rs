@@ -593,8 +593,10 @@ impl Kho {
             return Ok(None);
         }
         let cu: Vec<(i64, String)> = Self::hang(g, "SELECT id, chu FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| Ok((r.get(0)?, r.get(1)?)))?;
-        // Cách viết mới nhất thay bản cũ. Hai bản cùng có dấu mà khác dấu là hai điều; bản không dấu chỉ thay điều gần nhất.
-        let gan = cu.iter().find(|(_, x)| tu.is_ascii() && cung_cau(&khoa_cau(x), &tu)).map(|x| x.0);
+        // Cách viết mới nhất thay bản cũ. Hai bản cùng có dấu mà khác dấu là hai điều; bản không dấu chỉ thay điều gần nhất, trừ khi đã có đúng nó.
+        let gan = (!cu.iter().any(|(_, x)| khoa_cau(x) == tu))
+            .then(|| cu.iter().find(|(_, x)| tu.is_ascii() && cung_cau(&khoa_cau(x), &tu)).map(|x| x.0))
+            .flatten();
         // Đã có một bản có dấu cùng gốc không dấu thì bản không dấu có thể đang đứng thay cho câu khác dấu («sàn» khi nhập lại
         // «sân»): không biết chắc thì giữ cả hai, chỉ thay đúng bản trùng dấu.
         let co_ban_dau = cu.iter().any(|(_, x)| {
@@ -1272,6 +1274,8 @@ mod tests {
         k.nho("a", "Den san dung pin", false, 3).unwrap();
         k.nho("a", "Đèn sân dùng pin", false, 4).unwrap();
         assert_eq!(cac("a"), ["Den san dung pin", "Đèn sân dùng pin"]);
+        k.nho("a", "Den san dung pin", false, 5).unwrap();
+        assert_eq!(cac("a"), ["Đèn sân dùng pin", "Den san dung pin"], "nhập lại nguyên văn không làm mất điều kia");
         // Chỉ có bản không dấu thì bản có dấu nâng cấp thay nó như cũ.
         k.nho("b", "Den san dung pin", false, 1).unwrap();
         k.nho("b", "Đèn sàn dùng pin", false, 2).unwrap();

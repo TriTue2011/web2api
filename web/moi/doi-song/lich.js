@@ -45,7 +45,7 @@ export async function ve(cho, nguCanh) {
   let cauDangGui = '';
   let khoangDaTai = null;
   let khoangDangTai = null;
-  let viecTai = null;
+  let viecTai;
   // Ngày cuối mà danh sách sự kiện đang có chắc chắn đủ.
   let suKienDen = '';
   let dangTaiKhoang = false;
@@ -129,9 +129,11 @@ export async function ve(cho, nguCanh) {
 
   // Gọi chồng nhau thì mọi nơi cùng chờ lượt mới nhất: lượt cũ bị bỏ, vẽ theo nó là vẽ dữ liệu cũ.
   async function napDuLieu(tuCan, denCan) {
-    let viec = taiMotLuot(tuCan, denCan);
-    viecTai = viec;
-    await viec;
+    viecTai = taiMotLuot(tuCan, denCan);
+    await choTaiXong();
+  }
+  async function choTaiXong() {
+    let viec;
     while (viec !== viecTai) { viec = viecTai; await viec; }
   }
   async function taiMotLuot(tuCan, denCan) {
@@ -153,10 +155,10 @@ export async function ve(cho, nguCanh) {
         .then((j) => {
           if (luot !== luotTaiKhoang) return;
           suKien = Array.isArray(j?.ket_qua?.su_kien) ? j.ket_qua.su_kien : [];
-          // Nhận đủ trần số mục thì phần sau mục cuối có thể đã bị cắt.
+          // Nhận đủ trần số mục thì từ ngày của mục cuối trở đi có thể đã bị cắt.
           const cuoi = suKien.length >= toiDa
             ? suKien.map((s) => maCuaLuc(s.bat_dau)).filter(Boolean).sort().at(-1) : '';
-          suKienDen = cuoi || congNgay(homNay(), soNgay);
+          suKienDen = cuoi ? congNgay(cuoi, -1) : congNgay(homNay(), soNgay);
           loiSuKien = null;
         })
         .catch((e) => {
@@ -439,7 +441,7 @@ export async function ve(cho, nguCanh) {
       await Promise.all([
         napAmChoNgay(cacNgay),
         canTaiKhoang(cacNgay[0], cacNgay[cacNgay.length - 1])
-          ? napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]) : null,
+          ? napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]) : choTaiXong(),
       ]);
       if (luot !== luotThang || thangVe !== thang || !conSong() || !p.phanTu.open) return;
       const oNgay = cacNgay.map((ma) => {
@@ -489,6 +491,9 @@ export async function ve(cho, nguCanh) {
             onclick: () => { thang = thangCua(homNay()); veThang('[data-bam="hom-nay-thang"]'); },
           }, 'Hôm nay')),
         h('div', { class: 'ds-luoi-thang' }, oNgay),
+        ...[loiSuKien, loiNhac].filter(Boolean).map((e) => baoLoi(e, async () => {
+          await napDuLieu(cacNgay[0], cacNgay[cacNgay.length - 1]); veThang();
+        })),
         ...[thieuSuKien(dau, congNgay(`${themThang(thangVe, 1)}-01`, -1))].filter(Boolean)
           .map((chu) => h('p', { class: 'chu-phu' }, chu)));
       if (chonLai) than.querySelector(chonLai)?.focus({ preventScroll: true });
@@ -579,6 +584,8 @@ export async function ve(cho, nguCanh) {
         if (luot === luotGuiCau) {
           dangGuiCau = false; cauDangGui = '';
           nutGui.disabled = false; nutDung.hidden = true;
+          // Lịch đã vẽ lại trong lúc chờ thì mấy nút trên là bản cũ: vẽ lại theo trạng thái mới.
+          if (!nutGui.isConnected && conSong()) veLai();
         }
       }
     };

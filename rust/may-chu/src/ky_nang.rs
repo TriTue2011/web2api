@@ -942,7 +942,10 @@ async fn dat(state: &AppState, ten: &str, req: Request) -> Result<Value, LoiApi>
             let _ = fs::rename(&sao_hoan, &p_hoan);
         }
     });
-    let _ = fs::remove_file(&sao_luu);
+    // Hoàn tác không được thì giữ bản sao lại để còn cứu.
+    if kq.is_ok() || fs::read(&p).ok() == fs::read(&sao_luu).ok() {
+        let _ = fs::remove_file(&sao_luu);
+    }
     if let Err(e) = kq {
         let _ = fs::remove_file(&tam);
         return Err(e);

@@ -498,7 +498,10 @@ fn che_chu_co_data(s: &str, bang: &mut Bang) -> String {
         }
         let sau = &con[vi_tri + ";base64,".len()..];
         let dai = sau.bytes().take_while(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'=' | b'-' | b'_')).count();
-        if dai == 0 || sau[dai..].starts_with('@') {
+        // «10.0.0.27», «0901234567»: chữ thường mượn đầu `data:`. Dữ liệu thật không dính tiếp dấu câu rồi chữ, và không chỉ toàn số.
+        let mut ke = sau[dai..].chars();
+        let dinh_tiep = matches!(ke.next(), Some('@' | '.' | ':' | '%')) && ke.next().is_some_and(char::is_alphanumeric);
+        if dai == 0 || dinh_tiep || sau[..dai].bytes().all(|b| b.is_ascii_digit()) {
             // Không phải dữ liệu base64 thật: che cả đoạn như chữ thường.
             ra.push_str(&bang.che_giai_ma(con));
             break;
@@ -1476,6 +1479,11 @@ mod tests_usage {
         assert!(chu.contains("[[EMAIL_1]]"), "{chu}");
         assert!(chu.contains(";base64,QUJDRA=="), "{chu}");
         assert_eq!(m["content"][1]["video_url"]["url"], "data:video/mp4;base64,QUJD");
+        for rieng in ["10.0.0.27", "0901234567"] {
+            let mut than = json!({"messages": [{"role": "user", "content": format!("xem data:text/plain;base64,{rieng}")}]});
+            loc_chat(&mut than, &cd).ok().expect("lọc");
+            assert!(!than.to_string().contains(rieng), "{than}");
+        }
     }
 
     #[test]

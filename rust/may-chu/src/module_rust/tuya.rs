@@ -489,9 +489,7 @@ impl Tuya {
         // nên nút không mất khi đệm trạng thái bị xoá sau lệnh hay lần đọc hỏng.
         if tb.may.is_none()
             && tb.lan.is_some()
-            && (self.dp1_dung_sai.lay(&tb.ma.to_string(), Duration::MAX) == Some(true)
-                || self.trang_thai.lay(&tb.ma.to_string(), Duration::MAX)
-                    .is_some_and(|v| matches!(v["gia_tri"].as_str(), Some("on" | "off"))))
+            && self.dp1_dung_sai.lay(&tb.ma.to_string(), Duration::MAX) == Some(true)
         {
             return vec![Diem { ma: "cong_tac".into(), kieu: "Boolean".into(), dp: Some("1".into()), ..Diem::default() }];
         }
@@ -520,7 +518,7 @@ impl Tuya {
             }
             e.cau().to_string()
         })?;
-        let chinh = tb.dac_ta.as_ref().and_then(|d| diem_doc_co(d, |dp| dps.contains_key(dp)));
+        let chinh = chon_diem_lan(tb.may.is_some(), tb.dac_ta.as_deref(), |dp| dps.contains_key(dp))?;
         if let Some(d) = chinh
             && let Some(dp) = &d.dp
         {
@@ -686,6 +684,23 @@ fn diem_doc_co<'a>(d: &'a DacTa, co: impl Fn(&str) -> bool) -> Option<&'a Diem> 
     d.doc.iter().find(|p| p.dp.as_deref().is_some_and(|dp| co(dp)))
 }
 
+/// Chọn điểm trạng thái chính khi đọc mạng nhà, phân biệt nguồn đặc tả mà `gop` đã bảo đảm:
+/// có đám mây thì đặc tả là của đám mây, chọn điểm đầu tiên thiết bị thật trả về; không có
+/// đám mây mà vẫn có đặc tả thì đó là `diem` khai tay, thứ tự là ý định của người khai nên
+/// chỉ xét điểm đầu, thiếu điểm ấy thì báo chưa rõ chứ không nâng điểm phụ hay DP 1 lên.
+/// Không có đặc tả thì trả `None` để đường DP 1 cũ xử lý tiếp.
+fn chon_diem_lan<'a>(co_dam_may: bool, dac_ta: Option<&'a DacTa>, co: impl Fn(&str) -> bool) -> Result<Option<&'a Diem>, String> {
+    let Some(d) = dac_ta else { return Ok(None) };
+    if co_dam_may {
+        return Ok(diem_doc_co(d, co));
+    }
+    d.doc
+        .first()
+        .filter(|p| p.dp.as_deref().is_some_and(|dp| co(dp)))
+        .map(Some)
+        .ok_or_else(|| "chưa rõ điểm trạng thái chính".to_string())
+}
+
 fn tot(d: &Diem, tho: &Value) -> Value {
     json!({"gia_tri": d.hien(tho), "don_vi": d.don_vi, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true})
 }
@@ -721,7 +736,7 @@ mod tests {
     #[test]
     fn lan_khong_dac_ta_dp1_dung_sai_thi_co_nut_bat_tat() {
         let t = tuya_lan("dj");
-        t.trang_thai.dat("tb1".into(), json!({"gia_tri": "on"}));
+        t.dp1_dung_sai.dat("tb1".into(), true);
         let tb = ThietBi { ma: "tb1", ten: "Đèn giả", nganh: "dj", may: None, lan: t.lan.get("tb1"), dac_ta: None };
         let d = t.diem_ghi(&tb);
         assert_eq!(d.len(), 1);
@@ -729,7 +744,7 @@ mod tests {
         assert_eq!(d[0].hanh_dong().iter().map(|h| h.0.as_str()).collect::<Vec<_>>(), ["bat_cong_tac", "tat_cong_tac"]);
         // Ngành nguy hiểm vẫn không có hành động, kể cả khi DP 1 là đúng/sai.
         let khoa = tuya_lan("ms");
-        khoa.trang_thai.dat("tb1".into(), json!({"gia_tri": "off"}));
+        khoa.dp1_dung_sai.dat("tb1".into(), true);
         let tb = ThietBi { ma: "tb1", ten: "Khoá giả", nganh: "ms", may: None, lan: khoa.lan.get("tb1"), dac_ta: None };
         assert!(khoa.diem_ghi(&tb).is_empty());
     }
@@ -754,6 +769,27 @@ mod tests {
         let chon = diem_doc_co(&d, |dp| dp == "22").expect("điểm thiết bị có trả");
         assert_eq!((chon.ma.as_str(), chon.he_so), ("b", 2));
         assert_eq!(tot(chon, &json!(250))["gia_tri"], json!(2.5), "dùng hệ số của điểm đã chọn");
+    }
+
+    #[test]
+    fn doc_lan_phan_biet_dac_ta_dam_may_va_diem_khai_tay() {
+        let diem = |ma: &str, dp: &str, he_so: i32| Diem { ma: ma.into(), kieu: "Integer".into(), dp: Some(dp.into()), he_so, ..Diem::default() };
+        let d = DacTa { ghi: Vec::new(), doc: vec![diem("chinh", "21", 1), diem("phu", "22", 2)] };
+        // Đặc tả đám mây: thiếu điểm đầu thì chọn điểm đầu tiên thiết bị thật trả, đúng hệ số của điểm ấy.
+        let chon = chon_diem_lan(true, Some(&d), |dp| dp == "22").expect("đặc tả đám mây").expect("điểm thiết bị có trả");
+        assert_eq!((chon.ma.as_str(), chon.he_so), ("phu", 2));
+        assert_eq!(tot(chon, &json!(500))["gia_tri"], json!(5.0), "dùng hệ số của điểm phụ đã chọn");
+        // Điểm khai tay: chỉ trả điểm phụ (kể cả khi có DP 1) thì chưa rõ điểm chính, không nâng điểm phụ lên.
+        let loi = match chon_diem_lan(false, Some(&d), |dp| dp == "22" || dp == "1") {
+            Ok(_) => panic!("điểm phụ khai tay không được thành điểm chính"),
+            Err(e) => e,
+        };
+        assert_eq!(loi, "chưa rõ điểm trạng thái chính");
+        // Điểm khai tay trả đủ điểm đầu thì lấy điểm đầu, đúng hệ số của nó.
+        let chon = chon_diem_lan(false, Some(&d), |dp| dp == "21" || dp == "22").expect("điểm khai tay").expect("điểm đầu");
+        assert_eq!((chon.ma.as_str(), chon.he_so), ("chinh", 1));
+        // Không có đặc tả thì để đường DP 1 cũ xử lý tiếp.
+        assert!(matches!(chon_diem_lan(false, None, |_| true), Ok(None)));
     }
 }
 

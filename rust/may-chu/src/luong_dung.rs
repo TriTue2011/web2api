@@ -426,11 +426,16 @@ fn cap_nhat_dot(ban: &mut Map<String, Value>, module_id: &str, kn: &str, ma: u16
     muc.insert("don_vi".to_owned(), json!(don_vi_cua(kn)));
     let so = |muc: &Map<String, Value>, k: &str| muc.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     if ly_do == Some(LyDo::HetHanMuc) && !thanh_cong {
-        if muc.get("het_luc").and_then(Value::as_i64).is_some() {
+        let mut het_tu = bay_gio;
+        if let Some(het_cu) = muc.get("het_luc").and_then(Value::as_i64) {
             // Chưa tới giờ hồi thì 429 lặp không ghi đè; đã tới giờ hồi mà thử lại
             // vẫn hết thì đây là đợt mới hết ngay, ghi mốc mới bên dưới.
             match muc.get("hoi_luc").and_then(Value::as_i64) {
                 Some(hoi_luc) if bay_gio >= hoi_luc => {
+                    // Giờ hồi cũ chỉ là ước lượng và nguồn vẫn không nói giờ: vẫn là đợt cũ, đo tiếp từ lúc hết.
+                    if hoi_sau.is_none() && muc.get("hoi_uoc").and_then(Value::as_bool) == Some(true) {
+                        het_tu = het_cu;
+                    }
                     muc.insert("tu_luc".to_owned(), json!(bay_gio));
                     muc.insert("luot".to_owned(), json!(0));
                     muc.insert("dung".to_owned(), json!(0));
@@ -444,7 +449,7 @@ fn cap_nhat_dot(ban: &mut Map<String, Value>, module_id: &str, kn: &str, ma: u16
         if dung > 0.0 {
             muc.insert("tran".to_owned(), so_json(dung));
         }
-        muc.insert("het_luc".to_owned(), json!(bay_gio));
+        muc.insert("het_luc".to_owned(), json!(het_tu));
         let (hoi_luc, hoi_uoc) = match hoi_sau {
             Some(g) => (Some(bay_gio.saturating_add(g)), false),
             None => match muc.get("hoi_do_duoc").and_then(Value::as_i64) {

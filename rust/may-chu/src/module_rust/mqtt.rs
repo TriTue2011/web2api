@@ -418,8 +418,10 @@ impl So {
         }
         if let Some(tep) = &self.tep_chu_ma {
             let du_phong = moi.clone();
+            // Ghi kèm cả chủ mã mới chỉ giữ được trong bộ nhớ lúc kho hỏng; sổ trên đĩa có rồi thì theo sổ.
+            let trong_nho = self.chu_ma.clone();
             match tep.sua(|ds| {
-                for (ma, nguon) in moi {
+                for (ma, nguon) in trong_nho.into_iter().chain(moi) {
                     ds.entry(ma).or_insert(nguon);
                 }
                 ds.clone()
