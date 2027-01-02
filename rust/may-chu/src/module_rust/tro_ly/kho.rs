@@ -595,15 +595,9 @@ impl Kho {
         let cu: Vec<(i64, String)> = Self::hang(g, "SELECT id, chu FROM nho WHERE nguoi = ?1 ORDER BY id DESC", [nguoi], |r| Ok((r.get(0)?, r.get(1)?)))?;
         // Cách viết mới nhất thay bản cũ. Hai bản cùng có dấu mà khác dấu là hai điều; bản không dấu chỉ thay điều gần nhất.
         let gan = cu.iter().find(|(_, x)| tu.is_ascii() && cung_cau(&khoa_cau(x), &tu)).map(|x| x.0);
-        // Đã có một bản có dấu cùng gốc không dấu thì bản không dấu có thể đang đứng thay cho câu khác dấu («sàn» khi nhập lại
-        // «sân»): không biết chắc thì giữ cả hai, chỉ thay đúng bản trùng dấu.
-        let co_ban_dau = cu.iter().any(|(_, x)| {
-            let k = khoa_cau(x);
-            !k.is_ascii() && cung_cau(&k, &tu)
-        });
         let trung = |id: i64, x: &str| {
             let k = khoa_cau(x);
-            k == tu || Some(id) == gan || (k.is_ascii() && !co_ban_dau && cung_cau(&k, &tu))
+            k == tu || Some(id) == gan || (k.is_ascii() && cung_cau(&k, &tu))
         };
         for (id, _) in cu.iter().filter(|(id, x)| trung(*id, x)) {
             g.execute("DELETE FROM nho WHERE id = ?1", [id]).map_err(hong)?;
@@ -959,16 +953,9 @@ impl Kho {
     }
 
     fn doi_hen_trong(c: &Connection, h: &Hen, ke: Option<(i64, i64)>) -> Kq<bool> {
-        // So cả nội dung, câu tra và việc: người dùng vừa sửa mà giữ giờ thì vòng nền cầm bản cũ không được nhận/xoá nhắc mới.
         match ke {
-            Some((t, gio)) => c.execute(
-                "UPDATE hen SET luc_toi = ?1, gio = ?2 WHERE id = ?3 AND luc_toi = ?4 AND truoc = ?5 AND noi_dung = ?6 AND hoi = ?7 AND viec = ?8",
-                params![t, gio, h.id, h.luc_toi, h.truoc, h.noi_dung, h.hoi, h.viec],
-            ),
-            None => c.execute(
-                "DELETE FROM hen WHERE id = ?1 AND luc_toi = ?2 AND truoc = ?3 AND noi_dung = ?4 AND hoi = ?5 AND viec = ?6",
-                params![h.id, h.luc_toi, h.truoc, h.noi_dung, h.hoi, h.viec],
-            ),
+            Some((t, gio)) => c.execute("UPDATE hen SET luc_toi = ?1, gio = ?2 WHERE id = ?3 AND luc_toi = ?4 AND truoc = ?5", params![t, gio, h.id, h.luc_toi, h.truoc]),
+            None => c.execute("DELETE FROM hen WHERE id = ?1 AND luc_toi = ?2 AND truoc = ?3", params![h.id, h.luc_toi, h.truoc]),
         }
         .map(|n| n > 0)
         .map_err(hong)
@@ -1257,52 +1244,6 @@ mod tests {
         let han: i64 = c.query_row("SELECT han FROM giao WHERE id = ?1", [id], |r| r.get(0)).unwrap();
         assert_eq!(han, 0, "câu DELETE phải được hoàn tác cùng câu UPDATE");
         drop(c);
-        let _ = std::fs::remove_dir_all(p);
-    }
-
-    #[test]
-    fn ban_khong_dau_dang_thay_cau_khac_dau_thi_giu_ca_hai() {
-        let (p, k) = tam("nho-san-san");
-        let cac = |nguoi: &str| -> Vec<String> {
-            Kho::hang(&k.mo().unwrap(), "SELECT chu FROM nho WHERE nguoi = ?1 ORDER BY id", [nguoi], |r| r.get(0)).unwrap()
-        };
-        k.nho("a", "Đèn sân dùng pin", false, 1).unwrap();
-        k.nho("a", "Đèn sàn dùng pin", false, 2).unwrap();
-        // Bản không dấu thay mục «sàn» mới hơn, rồi nhập lại đúng dấu «sân» không được xoá bản không dấu ấy.
-        k.nho("a", "Den san dung pin", false, 3).unwrap();
-        k.nho("a", "Đèn sân dùng pin", false, 4).unwrap();
-        assert_eq!(cac("a"), ["Den san dung pin", "Đèn sân dùng pin"]);
-        // Chỉ có bản không dấu thì bản có dấu nâng cấp thay nó như cũ.
-        k.nho("b", "Den san dung pin", false, 1).unwrap();
-        k.nho("b", "Đèn sàn dùng pin", false, 2).unwrap();
-        assert_eq!(cac("b"), ["Đèn sàn dùng pin"]);
-        let _ = std::fs::remove_dir_all(p);
-    }
-
-    #[test]
-    fn nhac_vua_sua_noi_dung_thi_vong_nen_cam_ban_cu_khong_nhan_duoc() {
-        let (p, k) = tam("doi-hen-sua");
-        k.mo().unwrap().execute(
-            "INSERT INTO hen (nguoi, module, ma_nguoi, noi_gui, noi_dung, luc_toi, lap, luc, viec, gio, hoi) VALUES ('a', 'm', 'a', 'a', 'họp', 100, '', 10, '', 100, '')",
-            [],
-        ).unwrap();
-        let sua = |lenh: &str| k.mo().unwrap().execute(lenh, []).unwrap();
-        // Sửa nội dung mà giữ giờ: bản cũ không xoá được nhắc vừa sửa.
-        let h = k.hen_den(100).unwrap().pop().unwrap();
-        sua("UPDATE hen SET noi_dung = 'họp khác'");
-        assert!(!k.doi_hen(&h, None).unwrap());
-        assert_eq!(k.hen_den(100).unwrap().len(), 1);
-        // Lệch câu tra hay việc cũng vậy.
-        let h = k.hen_den(100).unwrap().pop().unwrap();
-        sua("UPDATE hen SET hoi = 'giá vàng'");
-        assert!(!k.doi_hen(&h, Some((200, 200))).unwrap());
-        let h = k.hen_den(100).unwrap().pop().unwrap();
-        sua("UPDATE hen SET viec = '[\"den\", \"bat\", {}]'");
-        assert!(!k.doi_hen(&h, None).unwrap());
-        // Không lệch gì thì nhận như cũ.
-        let h = k.hen_den(100).unwrap().pop().unwrap();
-        assert!(k.doi_hen(&h, None).unwrap());
-        assert!(k.hen_den(100).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(p);
     }
 

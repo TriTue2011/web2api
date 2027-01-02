@@ -48,18 +48,6 @@ pub(super) fn khop_nhanh(cau: &str, muc: &[Muc]) -> Option<(usize, usize)> {
         return None;
     }
     let tu = super::tach_tu(cau);
-    // Câu có dấu gọi đúng tên một mục ẩn («đèn sàn») mà mục lộ diện chỉ trùng khi bỏ dấu («đèn sân») thì để AI lo, không bật nhầm.
-    // Mục lộ diện trùng đúng cả dấu với mục ẩn thì vẫn làm nhanh như cũ.
-    let tu_dau = tach_tu_dau(cau);
-    let ten_dau = |m: &Muc| m.get("ten").and_then(Value::as_str).map(tach_tu_dau).unwrap_or_default();
-    if !cau.is_ascii()
-        && muc.iter().filter(|m| !thiet_bi::lo_dien(m)).any(|m| {
-            let t = ten_dau(m);
-            !t.is_empty() && t.iter().all(|x| tu_dau.contains(x)) && !muc.iter().filter(|v| thiet_bi::lo_dien(v)).any(|v| ten_dau(v) == t)
-        })
-    {
-        return None;
-    }
     let mut chon = None;
     // Mục không lộ diện vừa không được làm nhanh, vừa không làm câu thành mơ hồ; gọi đủ tên nó thì để AI lo.
     for (i, m) in muc.iter().enumerate().filter(|(_, m)| thiet_bi::lo_dien(m)) {
@@ -191,16 +179,6 @@ fn khac_can_hoi(cau: &str, truoc: &str, muc: &[Muc], chon: usize, viec: &str, da
     if khac.iter().all(da_chon) { Vec::new() } else { khac }
 }
 
-/// Chỉ bỏ phần thừa ở việc hẹn khi lượt hỏi riêng nói rõ câu không nhắc phần ấy cho việc hẹn; thiếu ô thì giữ nguyên việc hẹn.
-fn nen_bo_phan_hen(o: &Muc) -> bool {
-    o.get("hen_giu") == Some(&Value::Bool(false))
-}
-
-/// Số món người dùng nói rõ khác số món AI đã chọn thì phải hỏi lại; không nói số (hay số 0) thì theo AI.
-fn so_luong_lech(so_luong: Option<u64>, so_chon: usize) -> bool {
-    so_luong.is_some_and(|n| n > 0 && n as usize != so_chon)
-}
-
 /// Việc cùng mục có nhãn bằng nhãn của `viec` bỏ đi phần `thua`: «Tắt quay» bỏ «quay» là «Tắt».
 fn bo_phan_thua(m: &Muc, viec: &str, thua: &[String]) -> Option<String> {
     let nhan = |v: &str| super::tach_tu(&ten_viec(m, v));
@@ -231,32 +209,20 @@ impl TroLy {
         let dai = ten_viec(m, &viec);
         let sach = |s: &str| super::trung_tinh(s).replace('»', "›");
         // Câu điền sau cùng: chữ trong câu không được thành chỗ trống của khuôn.
-        let bo = super::tach_tu(&ten);
-        let thua: Vec<String> = super::tach_tu(&dai).into_iter().filter(|t| !bo.contains(t)).collect();
-        let chu = format!(
-            "{}\nThêm ô \"hen_giu\": true nếu câu có chữ chỉ riêng phần thêm «{}» cho việc hẹn sau (nói khác chữ cũng tính, như «ngừng xoay» cho phần «quay»), false nếu câu không nói tới phần ấy cho việc hẹn.",
-            giao_thuc::VIEC_GON.replace("{mon}", &sach(&ten_muc(m))).replace("{gon}", &sach(&ten)).replace("{dai}", &sach(&dai)).replace("{cau}", &sach(&l.cau)),
-            thua.join(" ")
-        );
+        let chu = giao_thuc::VIEC_GON.replace("{mon}", &sach(&ten_muc(m))).replace("{gon}", &sach(&ten)).replace("{dai}", &sach(&dai)).replace("{cau}", &sach(&l.cau));
         let han = het.min(tokio::time::Instant::now() + std::time::Duration::from_secs(20));
         let Ok(Ok(t)) = tokio::time::timeout_at(han, nha.hoi_ai_xet(&self.id, model, serde_json::json!([{"role": "user", "content": chu}]))).await else { return };
-        let o = giao_thuc::khoi_json(&t.chu, &["viec", "hen_giu"]);
-        let chon = o.as_ref().and_then(|o| o.get("viec")?.as_str().map(|s| s.trim().to_string()));
-        let bo_hen = o.as_ref().is_some_and(nen_bo_phan_hen);
+        let chon = giao_thuc::khoi_json(&t.chu, &["viec"]).and_then(|o| o.get("viec")?.as_str().map(|s| s.trim().to_string()));
         if chon.as_deref() == Some(sach(&dai).as_str()) {
             l.da_bao_viec_gon = true;
         } else if chon.as_deref() == Some(sach(&ten).as_str()) {
-            // Câu có nói tới phần thừa cho việc hẹn («10 phút nữa ngừng xoay») thì việc hẹn giữ nguyên («tat_quay»);
-            // việc hẹn khác hẳn loại (ghi sổ) vốn không khớp `bo_phan_thua` nên không đổi.
-            let doi: Vec<(usize, String)> = if !bo_hen {
-                Vec::new()
-            } else {
-                lenh.hen.iter().enumerate().filter_map(|(j, h)| {
-                    let v = h.get("viec")?;
-                    (v["ma"].as_str()?.trim() == ma).then_some(())?;
-                    Some((j, bo_phan_thua(m, v["hanh_dong"].as_str()?.trim(), &thua)?))
-                }).collect()
-            };
+            let bo = super::tach_tu(&ten);
+            let thua: Vec<String> = super::tach_tu(&dai).into_iter().filter(|t| !bo.contains(t)).collect();
+            let doi: Vec<(usize, String)> = lenh.hen.iter().enumerate().filter_map(|(j, h)| {
+                let v = h.get("viec")?;
+                (v["ma"].as_str()?.trim() == ma).then_some(())?;
+                Some((j, bo_phan_thua(m, v["hanh_dong"].as_str()?.trim(), &thua)?))
+            }).collect();
             for (j, v) in doi {
                 if let Some(x) = lenh.hen[j].get_mut("viec") {
                     x["hanh_dong"] = Value::from(v);
@@ -308,21 +274,14 @@ impl TroLy {
             l.tim_ma(ma).filter(|m| !thiet_bi::viec_chi_doc(m, viec)).and_then(|m| m.get("id")?.as_str()).is_some_and(|id| !self.mo_ho(ng, l, cau, &(id.into(), viec.into(), Map::new()), &[]).is_empty())
         };
         let Some((mac_dinh, viec)) = cac.iter().find(|x| nhom(&x.1).len() > 1 && khong_ro(&l.cau, &x.0, &x.1)).cloned() else { return };
-        let chu = format!(
-            "{}\nThêm ô \"so_luong\": số món người dùng nói rõ trong câu (số nguyên, như «hai đèn» là 2), hoặc null nếu câu không nói số món.\n\nCâu nhắn: «{}»",
-            giao_thuc::MOT_MON,
-            trung_tinh(&l.cau).replace('»', "›")
-        );
+        let chu = format!("{}\n\nCâu nhắn: «{}»", giao_thuc::MOT_MON, trung_tinh(&l.cau).replace('»', "›"));
         let han = het.min(tokio::time::Instant::now() + std::time::Duration::from_secs(20));
         let Ok(Ok(t)) = tokio::time::timeout_at(han, nha.hoi_ai_xet(&self.id, model, json!([{"role": "user", "content": chu}]))).await else { return l.da_xet_mot_mon = true };
-        let o = giao_thuc::khoi_json(&t.chu, &["so", "so_luong"]);
-        let mot = o.as_ref().and_then(|o| o.get("so")).and_then(Value::as_str) == Some("mot");
-        // Người dùng nói «hai đèn» mà AI chọn cả ba đèn hợp câu: số lệch thì chỉ giữ một món để `mo_ho` hỏi lại kèm danh sách.
-        let lech = o.as_ref().and_then(|o| o.get("so_luong")).and_then(Value::as_u64).is_some_and(|n| so_luong_lech(Some(n), nhom(&viec).len()));
+        let o = giao_thuc::khoi_json(&t.chu, &["so"]).filter(|o| o.get("so").and_then(Value::as_str) == Some("mot"));
         // Chỉ so phần chữ chỉ món đồ: cả câu thì «anh» gần giống «lạnh», đèn tủ lạnh thành món được gọi tên.
-        let giu = (mot || lech).then(|| {
-            let chi = o.as_ref().and_then(|o| o.get("chu_chi_mon")).and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty() && l.cau.contains(c)).unwrap_or(&l.cau);
-            cac.iter().filter(|x| x.1 == viec).find(|x| !khong_ro(chi, &x.0, &viec)).map_or_else(|| mac_dinh.clone(), |x| x.0.clone())
+        let giu = o.map(|o| {
+            let chi = o.get("chu_chi_mon").and_then(Value::as_str).map(str::trim).filter(|c| !c.is_empty() && l.cau.contains(c)).unwrap_or(&l.cau);
+            cac.iter().filter(|x| x.1 == viec).find(|x| !khong_ro(chi, &x.0, &viec)).map_or(mac_dinh, |x| x.0.clone())
         });
         l.da_xet_mot_mon = true;
         let Some(giu) = giu else { return };
@@ -442,21 +401,6 @@ mod tests {
     }
 
     #[test]
-    fn viec_hen_chi_bo_phan_thua_khi_cau_khong_noi_toi_phan_ay() {
-        let m = json!({"ten": "ir quat", "rui_ro_mac_dinh": "ghi", "tinh_nang": [
-            {"hanh_dong": "bat", "mo_ta": "Bật"}, {"hanh_dong": "bat_quay", "mo_ta": "Bật quay"},
-            {"hanh_dong": "tat", "mo_ta": "Tắt"}, {"hanh_dong": "tat_quay", "mo_ta": "Tắt quay"},
-            {"hanh_dong": "ghi_so", "mo_ta": "Ghi sổ"}]});
-        let m = m.as_object().expect("mục");
-        // «bật quạt rồi 10 phút nữa ngừng xoay»: lượt hỏi riêng trả hen_giu=true nên không bỏ «quay» ở việc hẹn.
-        assert!(!nen_bo_phan_hen(json!({"viec": "Bật", "hen_giu": true}).as_object().expect("ô")));
-        assert!(nen_bo_phan_hen(json!({"viec": "Bật", "hen_giu": false}).as_object().expect("ô")));
-        assert!(!nen_bo_phan_hen(json!({"viec": "Bật"}).as_object().expect("ô")), "thiếu ô thì giữ việc hẹn");
-        assert_eq!(bo_phan_thua(m, "tat_quay", &["quay".to_string()]).as_deref(), Some("tat"));
-        assert_eq!(bo_phan_thua(m, "ghi_so", &["quay".to_string()]), None, "việc hẹn khác loại không đổi");
-    }
-
-    #[test]
     fn tru_mot_den_thi_khong_hoi_lai() {
         let mut m = vec![nha()[4].clone(); 3];
         m[1].insert("ten".into(), json!("Đèn cửa sổ"));
@@ -482,16 +426,6 @@ mod tests {
     }
 
     #[test]
-    fn so_mon_noi_ro_khac_so_mon_ai_chon_thi_hoi_lai() {
-        // «bật hai đèn phòng khách» mà AI chọn cả ba đèn: lệch số thì hỏi lại kèm danh sách (giữ một món cho `mo_ho`).
-        assert!(so_luong_lech(Some(2), 3));
-        assert!(so_luong_lech(Some(3), 2));
-        assert!(!so_luong_lech(Some(2), 2));
-        assert!(!so_luong_lech(None, 3), "câu không nói số thì theo AI");
-        assert!(!so_luong_lech(Some(0), 3));
-    }
-
-    #[test]
     fn muc_khong_lo_dien_khong_lam_nhanh_va_khong_lam_cau_mo_ho() {
         let viec = json!([{"hanh_dong": "bat", "mo_ta": "Bật", "rui_ro": "ghi"}]);
         let muc = |ten: &str, lo: bool| {
@@ -502,17 +436,6 @@ mod tests {
         assert_eq!(khop_nhanh("bật đèn phụ", &m), None, "để AI lo");
         assert!(cung_khop("bật đèn bàn", "", &m, 0, "bat").is_empty());
         assert_eq!(cung_khop("bật đèn", "", &m, 2, "bat"), vec![0, 1], "AI chọn mục không lộ diện thì vẫn phải hỏi");
-    }
-
-    #[test]
-    fn cau_co_dau_goi_dung_ten_muc_an_thi_khong_bat_muc_trung_bo_dau() {
-        let viec = json!([{"hanh_dong": "bat", "mo_ta": "Bật", "rui_ro": "ghi"}]);
-        let muc = |ten: &str, lo: bool| {
-            json!({"id": format!("h.{ten}.{lo}"), "ten": ten, "loai": "light", "khu": "Phòng học", "tinh_nang": viec, "lo_dien": lo}).as_object().expect("mục").clone()
-        };
-        let m = vec![muc("Đèn sân", true), muc("Đèn sàn", false)];
-        assert_eq!(khop_nhanh("bật đèn sàn", &m), None, "để AI lo, không bật đèn sân");
-        assert_eq!(khop_nhanh("bật đèn sân", &m), Some((0, 0)));
     }
 
     #[test]
