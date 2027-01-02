@@ -1916,7 +1916,7 @@ struct Nha {
 impl Nha {
     /// Chủ của mục là điện thoại của một người, hoặc chưa biết chắc (chưa đọc được, hay đang dùng bản cũ).
     fn la_cua_nguoi(&self, mien: &str, eid: &str) -> bool {
-        self.nguoi.contains(eid) || ((!self.ro || self.cu) && matches!(mien, "sensor" | "binary_sensor" | "switch"))
+        self.nguoi.contains(eid) || ((!self.ro || (self.cu && !self.cam.contains(eid))) && matches!(mien, "sensor" | "binary_sensor" | "switch"))
     }
 
     /// Công tắc «ghi hình» của camera trông y như công tắc đèn; chỉ biết nó thuộc camera nhờ hỏi chung máy với ai. Chưa hỏi được thì

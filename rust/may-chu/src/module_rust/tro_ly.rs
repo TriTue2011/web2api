@@ -264,13 +264,21 @@ fn cac_so(chu: &str) -> Vec<Vec<(f64, i32)>> {
     ra
 }
 
+/// Con số của một kết quả JSON chỉ mang đúng một số, ngoài các cờ đúng sai.
+fn so_tinh_ra(chu: &str) -> Option<f64> {
+    let v: Value = serde_json::from_str(chu).ok()?;
+    let mut con = v.as_object()?.values().filter(|x| !x.is_boolean());
+    let so = con.next()?.as_f64()?;
+    con.next().is_none().then_some(so)
+}
+
 /// Bậc của chữ đứng ngay sau một số («5 triệu», «1,5 tỷ», «200k»): số chữ số 0 nó thêm vào. Hệ đếm tiếng Việt chỉ có ba bậc này.
 fn bac_sau_so(k: &[char]) -> i32 {
     let tu: String = k.iter().skip_while(|c| **c == ' ').take_while(|c| c.is_alphanumeric()).flat_map(|c| c.to_lowercase()).collect();
     match tu.as_str() {
         "nghìn" | "ngàn" | "nghin" | "ngan" => 3,
-        // «200k» viết liền, chữ thường; «1200 K», «300K» là độ Kelvin.
-        "k" if k.first() == Some(&'k') => 3,
+        // «200k», «200K» viết liền; «1200 K» cách ra là độ Kelvin. Số gốc vẫn được giữ làm một cách đọc.
+        "k" if k.first() != Some(&' ') => 3,
         "triệu" | "trieu" | "tr" => 6,
         "tỷ" | "tỉ" | "ty" | "ti" => 9,
         _ => 0,
@@ -1059,7 +1067,11 @@ fn vung_dia_chi_web(chu: &str) -> Vec<(usize, usize)> {
     while let Some((p, dai)) = ["//", "]("].iter().filter_map(|m| Some((chu[tu..].find(m)?, m.len()))).min() {
         // Markdown cho phép khoảng trắng giữa «](» và địa chỉ.
         let dau = tu + p + dai;
-        let dau = if dai == 2 && chu[..dau].ends_with("](") { chu.len() - chu[dau..].trim_start().len() } else { dau };
+        let dau = if dai == 2 && chu[..dau].ends_with("](") {
+            let cach = chu[dau..].len() - chu[dau..].trim_start().len();
+            // Có dòng trống ở giữa thì đã sang đoạn khác, không phải liên kết.
+            if chu[dau..dau + cach].matches('\n').count() > 1 { dau } else { dau + cach }
+        } else { dau };
         let cuoi = chu[dau..].find(|c: char| c.is_whitespace() || matches!(c, ')' | '>' | '"')).map_or(chu.len(), |q| dau + q);
         ra.push((dau, cuoi));
         tu = cuoi;
@@ -2283,10 +2295,16 @@ impl Luot {
         }
         let nguon: Vec<f64> = std::iter::once(&self.nguon).chain(self.du_lieu.iter().flat_map(|(nhan, chu)| [nhan, chu])).flat_map(|c| cac_so(c)).flatten().map(|x| x.0).collect();
         // Viết n với `le` chữ số thập phân: khớp khi số nguồn làm tròn hay cắt tới `le` chữ số ra đúng n (19.52 → «19,5», 21.6 → «22»).
+        // Kết quả chỉ gồm một con số, không đơn vị là do công cụ tính ra: câu trả lời được cộng, trừ hai kết quả ấy («30 triệu gốc + 6 triệu
+        // lãi = 36 triệu»). Số đo thì không: cộng trừ bừa nhiều số đo sẽ khớp cả số bịa.
+        let tinh: Vec<f64> = self.du_lieu.iter().filter_map(|(_, chu)| so_tinh_ra(chu)).collect();
+        let tong_hieu: Vec<f64> = if tinh.len() > 8 { Vec::new() } else {
+            tinh.iter().enumerate().flat_map(|(i, a)| tinh[i + 1..].iter().flat_map(move |b| [a + b, a - b, b - a])).collect()
+        };
         let co_nguon = |(n, le): (f64, i32)| {
             let p = 10f64.powi(le);
             (le == 0 && n >= 0.0 && n <= self.du_lieu.len() as f64 && !nguon.contains(&-n))
-                || nguon.iter().any(|s| [(s * p).round(), (s * p).trunc()].iter().any(|t| (t / p - n).abs() < 1e-9_f64.max(n.abs() * 4e-16)))
+                || nguon.iter().chain(&tong_hieu).any(|s| [(s * p).round(), (s * p).trunc()].iter().any(|t| (t / p - n).abs() < 1e-9_f64.max(n.abs() * 4e-16)))
         };
         let ten = model.rsplit('/').next().unwrap_or("").to_lowercase();
         let mut xet = if ten.is_empty() { tra_loi.clone() } else { tra_loi.to_lowercase().replace(&ten, "") };
@@ -2374,6 +2392,23 @@ fn kiem_so_sai_gui_trinh_bay_khong_gui_json() {
     let ra = l.kiem_so("Giá là 999".into(), "gia/mot");
     assert!(ra.contains("Giá vàng hôm nay đã đọc được"), "{ra}");
     assert!(!ra.contains('{'), "{ra}");
+}
+
+#[cfg(test)]
+#[test]
+fn cong_hai_ket_qua_tinh_thi_duoc_cong_hai_so_do_thi_khong() {
+    let mut l = Luot::moi(Vec::new());
+    for n in [30_000_000, 6_000_000] {
+        l.du_lieu.push(("Máy tính".into(), json!({"ket_qua": n, "ok": true}).to_string()));
+    }
+    let cau = "30 triệu gốc + 6 triệu lãi = 36 triệu";
+    assert_eq!(l.kiem_so(cau.into(), ""), cau);
+    assert!(l.kiem_so_chung("Được 37 triệu".into(), "").is_none());
+    let mut l = Luot::moi(Vec::new());
+    for n in [30, 26] {
+        l.du_lieu.push(("Cảm biến".into(), json!({"gia_tri": n, "don_vi": "°C"}).to_string()));
+    }
+    assert!(l.kiem_so_chung("Nhiệt độ 56°C".into(), "").is_none());
 }
 
 #[cfg(test)]
@@ -3371,6 +3406,8 @@ impl TroLy {
         } else {
             da_che
         };
+        // Đo 02/01 bằng AI ngoài thật, ba câu: không dặn thì 85 thẻ giao diện lẫn trong bài, dặn thì còn 2.
+        let hoi = format!("{hoi}\nChỉ viết chữ và Markdown thường, không dùng thẻ giao diện kiểu <box>, <text>, <WritingBlock>.");
         let bat_dau = Instant::now();
         let han = het.min(tokio::time::Instant::now() + Duration::from_secs(90));
         let tin = json!([{"role": "user", "content": hoi}]);
@@ -5027,7 +5064,7 @@ mod tests {
         // Dấu chấm/phẩy hàng nghìn: mang cả hai cách đọc; nhiều nhóm 3 chữ số chỉ có cách đọc hàng nghìn.
         assert_eq!(cac_so("1.200 W, 1.234.567 đ"), vec![vec![(1.2, 3), (1200.0, 0)], vec![(1_234_567.0, 0)]]);
         // Chữ chỉ bậc sau số.
-        assert_eq!(cac_so("5 triệu, 1,5 tỷ, 200k, 3K"), vec![vec![(5.0, 0), (5e6, -6)], vec![(1.5, 1), (1.5e9, -8)], vec![(200.0, 0), (200_000.0, -3)], vec![(3.0, 0)]]);
+        assert_eq!(cac_so("5 triệu, 1,5 tỷ, 200k, 3 K"), vec![vec![(5.0, 0), (5e6, -6)], vec![(1.5, 1), (1.5e9, -8)], vec![(200.0, 0), (200_000.0, -3)], vec![(3.0, 0)]]);
         let mut tien = Luot::moi(Vec::new());
         tien.du_lieu.push(("Tính".into(), "{\"ket_qua\": 5000000}".into()));
         tien.du_lieu.push(("Trả nợ".into(), "mỗi tháng 10138198 đồng".into()));

@@ -1602,6 +1602,8 @@ async function ve(lamMoi = false) {
       let duocRoi = true;
       try { duocRoi = (await chanRoiTab()) !== false; } catch { duocRoi = true; }
       dangHoiRoiTab = false;
+      // Trong lúc hỏi, địa chỉ đã về chỗ cũ: không còn rời tab nữa.
+      if (location.hash === diaChiCu) return;
       if (!duocRoi) {
         thayDuong(diaChiCu);
         const oChon = chonTabVung?.querySelector('select[data-chon-tab]');

@@ -230,7 +230,10 @@ impl Kho {
             if let Some(i) = self.hang_doi.iter().position(|t| t.muc < 2) {
                 let bo = self.hang_doi.remove(i);
                 // Tin bỏ chưa tới người dùng: lần báo sau của chuyện ấy phải được gửi, không gom vào tin này.
-                if let Some(c) = bo.khoa.as_ref().and_then(|k| self.canh_bao.get_mut(k)) {
+                // Còn tin khác cùng chuyện trong hàng thì vẫn gom.
+                if !self.hang_doi.iter().any(|t| t.khoa == bo.khoa)
+                    && let Some(c) = bo.khoa.as_ref().and_then(|k| self.canh_bao.get_mut(k))
+                {
                     c.luc_bao = 0;
                 }
             }

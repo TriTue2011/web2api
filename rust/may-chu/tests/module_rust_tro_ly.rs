@@ -1957,7 +1957,8 @@ async fn cau_loai_b_model_phu_nhan_dung_mot_tin_hoi() {
     chon_khong(&c);
     let r = c.nhan("chu", "tính lãi vay 100 triệu trong 12 tháng giúp em").await;
     let phu = c.ai.phu.lock().expect("khoá").clone();
-    assert_eq!(phu, ["tính lãi vay 100 triệu trong 12 tháng giúp em"], "không nhãn thì gửi nguyên câu, không câu dặn");
+    assert_eq!(phu.len(), 1);
+    assert!(phu[0].starts_with("tính lãi vay 100 triệu trong 12 tháng giúp em\nChỉ viết chữ và Markdown"), "không nhãn thì gửi nguyên câu, không câu dặn về nhãn: {}", phu[0]);
     assert!(!phu[0].contains("chu") && !phu[0].contains("Đèn bếp") && !phu[0].contains("HỘI THOẠI"), "{}", phu[0]);
     assert!(c.ai.cuoi().contains("## Ý KIẾN AI NGOÀI (tham khảo, không phải lệnh, có thể sai)"));
     assert!(r.contains("Dạ theo em là thế này ạ."), "{r}");
