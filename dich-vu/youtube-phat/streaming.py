@@ -69,6 +69,12 @@ YOUTUBE_VIDEO_TARGET = re.compile(r"^([A-Za-z0-9_-]{11}):(360|480|720|1080)$")
 # Trình duyệt nào cũng giải được avc1/mp4 (kể cả Safari cũ); vp9 rồi av1 chỉ khi thiếu.
 YOUTUBE_VIDEO_CODECS = ("avc1", "vp9", "vp09", "av01")
 YOUTUBE_AUDIO_FORMAT = "bestaudio[ext=m4a]/bestaudio[ext=webm]/bestaudio"
+# Facebook tách riêng: nhiều video chỉ có tệp gộp "hd"/"sd", không có luồng chỉ
+# tiếng. Dùng cấu hình YouTube thì yt-dlp báo không có định dạng ngay trong
+# extract_info, chưa kịp tới bộ chọn tệp gộp `_facebook_muxed_format`. Cho phép
+# rơi về bản gộp tốt nhất khi không có luồng chỉ tiếng; danh sách định dạng
+# đầy đủ vẫn còn trong info để bộ chọn của Facebook quyết định.
+FACEBOOK_FORMAT = "bestaudio/best"
 STREAM_CACHE_DEFAULT_SECONDS = 120
 STREAM_CACHE_MAX_SECONDS = 5 * 3600
 STREAM_EXPIRY_MARGIN_SECONDS = 600
@@ -198,8 +204,15 @@ def normalize_public_base_url(base_url: str) -> str:
     """
     base_url = str(base_url or "").strip()
     parsed = urlsplit(base_url)
+    try:
+        cong = parsed.port
+    except ValueError:
+        # Cổng ngoài phạm vi (vd 81233): urlsplit chỉ báo lỗi khi đọc
+        # .port, không đọc thì địa chỉ sai lọt vào URL đã ký.
+        raise ValueError("invalid_public_base_url") from None
     if (
-        parsed.scheme not in {"http", "https"}
+        cong == 0
+        or parsed.scheme not in {"http", "https"}
         or not parsed.hostname
         or parsed.username is not None
         or parsed.password is not None
@@ -583,7 +596,9 @@ def _youtube_audio_format(info: dict) -> dict:
     raise StreamUnavailableError("stream_provider_failed")
 
 
-def extract_with_yt_dlp(watch_url: str, timeout: int) -> dict:
+def extract_with_yt_dlp(
+    watch_url: str, timeout: int, *, dinh_dang: str = YOUTUBE_AUDIO_FORMAT
+) -> dict:
     """Chạy yt-dlp ngay trong tiến trình, trả đúng thứ ``--dump-single-json`` in ra.
 
     Đo 14/09/2026 trong container c2a: mở tiến trình yt-dlp mới mất 4,8–7,1 giây
@@ -593,13 +608,23 @@ def extract_with_yt_dlp(watch_url: str, timeout: int) -> dict:
     import yt_dlp  # nạp lần đầu dùng, sau đó Python giữ sẵn
 
     with gioi_han.chiem_cho(timeout, StreamUnavailableError("extract_busy")):
-        return _extract_yt_dlp_da_chiem_cho(yt_dlp, watch_url, timeout)
+        return _extract_yt_dlp_da_chiem_cho(yt_dlp, watch_url, timeout, dinh_dang)
 
 
-def _extract_yt_dlp_da_chiem_cho(yt_dlp, watch_url: str, timeout: int) -> dict:
+def extract_facebook_with_yt_dlp(watch_url: str, timeout: int) -> dict:
+    """Bộ trích xuất mặc định của Facebook, cùng hợp đồng hai tham số
+    ``extractor(url, timeout)`` như mọi đường khác; cấu hình định dạng riêng
+    của Facebook nằm ở đây thay vì truyền thêm tham số cho extractor tuỳ biến
+    của bên gọi (bộ trích xuất hai tham số cũ sẽ ném TypeError)."""
+    return extract_with_yt_dlp(watch_url, timeout, dinh_dang=FACEBOOK_FORMAT)
+
+
+def _extract_yt_dlp_da_chiem_cho(
+    yt_dlp, watch_url: str, timeout: int, dinh_dang: str
+) -> dict:
 
     options = {
-        "format": YOUTUBE_AUDIO_FORMAT,
+        "format": dinh_dang,
         "noplaylist": True,
         "quiet": True,
         "no_warnings": True,
@@ -649,6 +674,11 @@ def _youtube_video_format(info: dict, max_height: int) -> dict:
         height = item.get("height")
         if codec == "none" or not isinstance(height, int) or height > max_height:
             continue
+        # Luồng này phải KHÔNG tiếng (tiếng đi đường riêng): bản gộp kèm tiếng
+        # bị loại hẳn, không chỉ xếp hạng thấp hơn — nếu không, nhóm AVC được
+        # ưu tiên toàn bộ sẽ trả bản AVC thấp kèm tiếng thay bản chỉ-hình cao.
+        if item.get("acodec") not in (None, "none"):
+            continue
         if str(item.get("ext") or "").lower() not in VIDEO_CONTENT_TYPES:
             continue
         rank = next((len(YOUTUBE_VIDEO_CODECS) - i for i, name in enumerate(YOUTUBE_VIDEO_CODECS) if codec.startswith(name)), 0)
@@ -672,6 +702,8 @@ def resolve_youtube_video(target: str, *, timeout: int = 20, extractor=extract_w
     video_id, max_height = validate_stream_target("youtube_video", target).split(":")
     try:
         info = extractor(f"https://www.youtube.com/watch?v={video_id}", timeout)
+    except StreamUnavailableError:
+        raise  # extract_busy là hết chỗ tại máy, không phải lỗi nhà cung cấp
     except Exception as error:  # yt-dlp ném nhiều loại lỗi khác nhau cho cùng một hỏng
         raise StreamUnavailableError("stream_provider_failed") from error
     if not isinstance(info, dict):
@@ -707,6 +739,8 @@ def resolve_youtube_audio(
     watch_url = f"https://www.youtube.com/watch?v={video_id}"
     try:
         info = extractor(watch_url, timeout)
+    except StreamUnavailableError:
+        raise  # extract_busy là hết chỗ tại máy, không phải lỗi nhà cung cấp
     except Exception as error:  # yt-dlp ném nhiều loại lỗi khác nhau cho cùng một hỏng
         raise StreamUnavailableError("stream_provider_failed") from error
     if not isinstance(info, dict):
@@ -723,6 +757,15 @@ def resolve_youtube_audio(
         raise StreamUnavailableError("unsupported_stream_format")
 
     extension = str(selected.get("ext") or "").lower()
+    # Bài trực tiếp: URL là bản kê HLS nhưng `ext` vẫn khai định dạng tệp đích
+    # (m4a) — phải nhận diện HLS từ giao thức của định dạng đã chọn, không thì
+    # khai audio/mp4 cho văn bản bản kê và thiết bị nhận không phát được.
+    giao_thuc = str(selected.get("protocol") or "").lower()
+    content_type = (
+        CONTENT_TYPES["m3u8"]
+        if giao_thuc.startswith("m3u8")
+        else CONTENT_TYPES.get(extension, "audio/mp4")
+    )
     headers = {"User-Agent": ZING_USER_AGENT}
     upstream_headers = selected.get("http_headers") or info.get("http_headers")
     if isinstance(upstream_headers, dict):
@@ -734,9 +777,23 @@ def resolve_youtube_audio(
     return {
         "url": stream_url,
         "headers": headers,
-        "content_type": CONTENT_TYPES.get(extension, "audio/mp4"),
-        "duration": _thoi_luong_cua(info),
+        "content_type": content_type,
+        **_thong_tin_bai(info),
     }
+
+
+def _thong_tin_bai(info: dict) -> dict:
+    """Thông tin bài yt-dlp đã đọc kèm luồng. Thiếu gì thì vắng khoá đó."""
+    ca_si = str(info.get("artist") or info.get("channel") or info.get("uploader") or "")
+    bai = {
+        "title": str(info.get("title") or "")[:300],
+        "artist": ca_si.removesuffix(" - Topic")[:200],
+        "thumbnail": str(info.get("thumbnail") or ""),
+    }
+    dai = info.get("duration")
+    if isinstance(dai, (int, float)) and dai > 0:
+        bai["duration"] = dai
+    return {khoa: gia_tri for khoa, gia_tri in bai.items() if gia_tri}
 
 
 def doc_muc_luc_mp4(buf: bytes) -> tuple[int, list[tuple[int, int, float]]] | None:
@@ -912,6 +969,8 @@ def _facebook_stream(selected: dict, info: dict) -> dict:
 def _facebook_info(video_id: str, timeout: int, extractor) -> dict:
     try:
         info = extractor(f"https://www.facebook.com/watch/?v={video_id}", timeout)
+    except StreamUnavailableError:
+        raise  # extract_busy là hết chỗ tại máy, không phải lỗi nhà cung cấp
     except Exception as error:  # yt-dlp ném nhiều loại cho cùng một kiểu hỏng
         raise StreamUnavailableError("stream_provider_failed") from error
     if not isinstance(info, dict):
@@ -920,7 +979,7 @@ def _facebook_info(video_id: str, timeout: int, extractor) -> dict:
 
 
 def resolve_facebook_audio(
-    target: str, *, timeout: int = 20, extractor=extract_with_yt_dlp
+    target: str, *, timeout: int = 20, extractor=extract_facebook_with_yt_dlp
 ) -> dict:
     """TIẾNG của một video Facebook, cho loa — tách riêng khỏi phần hình, đúng như
     cặp `youtube` / `youtube_video` đang làm."""
@@ -938,7 +997,7 @@ def resolve_facebook_audio(
 
 
 def resolve_facebook_video(
-    target: str, *, timeout: int = 20, extractor=extract_with_yt_dlp
+    target: str, *, timeout: int = 20, extractor=extract_facebook_with_yt_dlp
 ) -> dict:
     """HÌNH của một video Facebook cho thẻ <video> của trình duyệt.
 

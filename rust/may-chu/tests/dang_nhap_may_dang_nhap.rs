@@ -373,6 +373,42 @@ async fn grok_email_mat_khau_gui_cach_email_va_luu_phien() {
 // ── Claude ──────────────────────────────────────────────────────────────────
 
 #[tokio::test(flavor = "multi_thread")]
+async fn claude_qua_google_keo_cookie_gap_429_thi_thu_lai_va_luu_ca_hai_phien() {
+    let tam = ThuMucTam::tao();
+    cai_module_dn(&tam.0);
+    let dich = "dich-thu-lai@example.test";
+    let google = "google.chu@example.com";
+    let id_google = ma_tk_tu_email(google);
+    ghi_kho_tk(
+        &tam.0,
+        &[
+            json!({"email": dich, "mat_khau": "", "module_id": "claude-web",
+                   "dang_nhap_bang": "google", "tai_khoan_dnh_id": id_google}),
+            json!({"email": google, "mat_khau": MK_GIA, "bi_mat": MK_GIA, "module_id": "gemini-web"}),
+        ],
+    );
+    let (url, g) = dung_dich_vu_gia(vec![
+        ("POST /v1/claude-web/onboard", 200, json!({"ok": true, "state": "success"})),
+        ("GET /v1/gemini-web/google-google-chu/cookies", 429, json!({})),
+        ("GET /v1/gemini-web/google-google-chu/cookies", 200, json!({
+            "ok": true, "cookies": {"__Secure-1PSID": "p-moi", "__Secure-1PSIDTS": "t", "SAPISID": "s"}
+        })),
+        ("GET /v1/claude-web/google-google-chu/session", 200, json!({"session_key": "phien-gia"})),
+    ])
+    .await;
+    let app = tao_app(&tam.0, Some(&url));
+    let (ma, _, body) = dang_nhap(&app, &ma_tk_tu_email(dich)).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(body["thanh_cong"], true);
+    assert_eq!(goi_den(&g, "GET", "/v1/gemini-web/google-google-chu/cookies").len(), 2);
+    assert_eq!(goi_den(&g, "GET", "/v1/claude-web/google-google-chu/session").len(), 1);
+    let gemini = doc_module_bi_mat(&tam.0, "gemini-web");
+    assert!(gemini["cookie_dang_nhap_tu_dong"][google].as_str().unwrap().contains("__Secure-1PSID=p-moi"));
+    let claude = doc_module_bi_mat(&tam.0, "claude-web");
+    assert_eq!(claude["phien_dang_nhap_tu_dong"][dich]["du_lieu"]["session_key"], "phien-gia");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn claude_qua_google_dung_tai_khoan_va_ho_so_cua_google_da_chon() {
     let tam = ThuMucTam::tao();
     cai_module_dn(&tam.0);

@@ -507,13 +507,14 @@ Mỗi tệp mã hoá trên đĩa tuân theo cấu trúc nhị phân chính xác 
 ### 9. Lệnh khôi phục quản trị (`src/khoi_phuc_quan_tri.rs`, bản Rust của `app/khoi_phuc_quan_tri.py`)
 
 Mất mật khẩu hoặc thiết bị 2FA của admin thì người vận hành vào máy chủ chạy
-`web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau <mật khẩu>]` hoặc
+`web2api-may-chu khoi-phuc-quan-tri dat-lai-mat-khau [--ten <tên>] [--mat-khau-stdin]` hoặc
 `web2api-may-chu khoi-phuc-quan-tri tat-2fa [--ten <tên>]` (tên tệp chạy tuỳ cách đóng gói; trong container:
 `docker exec -it -u <người dùng của máy chủ> <container> <tệp chạy> khoi-phuc-quan-tri …`).
 Không có đường web tương đương (test `khong_co_duong_web_goi_toi` ghim: chỉ `main.rs` gọi tới mô-đun). Đặt lại mật khẩu
 thì bật lại tài khoản, tắt 2FA và thu hồi phiên đăng nhập web của admin đó; `tat-2fa` cũng thu hồi phiên web. Kho phiên
-hỏng thì dừng trước khi đổi gì; mật khẩu tự sinh in ra stdout một lần ngay khi đã đổi, không vào nhật ký. Khoá ghi kho chỉ
-có trong một tiến trình, nên lệnh chờ 1 giây rồi đọc lại kho: máy chủ đang chạy ghi đè cùng lúc thì báo lỗi để chạy lại.
+hỏng thì dừng trước khi đổi gì; mật khẩu tự sinh in ra stdout một lần ngay khi đã đổi, không vào nhật ký. Muốn tự đặt mật khẩu
+thì thêm `--mat-khau-stdin` và đưa mật khẩu qua đầu vào chuẩn, không gõ vào dòng lệnh. Máy chủ và lệnh này dùng chung khoá
+tệp `.khoa-kho-web.lock`; lệnh vẫn chờ 1 giây rồi đọc lại kho, gặp bản máy chủ cũ ghi đè thì báo lỗi để chạy lại.
 Mỗi lần dùng ghi một dòng kênh `quan_tri`. Mã thoát 0 xong; 2 lỗi dự kiến (sai cú pháp, không có hoặc nhiều admin mà thiếu
 `--ten`, mật khẩu yếu, không đọc được thư mục dữ liệu, bị ghi đè); 1 lỗi bất ngờ (không in được kết quả). Không chạm được:
 phiên màn hình trình duyệt từ xa (noVNC) và khoá đăng nhập sai, vì nằm trong bộ nhớ tiến trình máy chủ; lệnh nói rõ điều
@@ -731,7 +732,7 @@ hạn mức. Chưa đo được câu trả lời thật vì tài khoản thử �
 | `AGY_HOMES` | *(rỗng)* | Khai tay thêm các HOME có sẵn, ngăn bằng `:`. Mỗi mục có thể kèm email để tự đăng nhập lại: `/srv/agy/acc1=ten@gmail.com` |
 | `AGY_BIN` | `agy` | Tệp thực thi `agy` |
 | `AGY_TOI_DA_DONG_THOI` | `4` | Trần số lượt `agy` chạy cùng lúc (mỗi tài khoản tối đa một lượt) |
-| `AGY_HAN_GIO_S` | `90` | Thời gian tối đa một lượt (`--print-timeout`); quá hạn thì giết cả nhóm tiến trình |
+| `AGY_HAN_GIO_S` | `300` | Thời gian tối đa `agy` im lặng trong một lượt; quá hạn thì giết cả nhóm tiến trình |
 | `AGY_CHO_TAI_KHOAN_S` | `20` | Mọi tài khoản còn hạn mức đều bận thì chờ tối đa bấy nhiêu giây, quá thì `503 accounts_busy` |
 | `AGY_PROMPT_TOI_DA_KB` | `120` | Trần hội thoại ghép (KiB); không nâng quá 120 |
 | `AGY_GIU_BIEN` | *(rỗng)* | Tên biến môi trường thêm cho phép truyền xuống `agy` (mặc định chỉ `PATH`, `LANG`, `LC_*`, `TZ`, `USER`, proxy) |
@@ -883,6 +884,8 @@ thư mục dữ liệu**: refresh token chỉ dùng một lần, hai bên cùng 
 - Model lấy từ OpenAI (`/backend-api/codex/models`) mỗi giờ. Đường này lọc theo phiên bản Codex nên máy chủ hỏi GitHub bản
   phát hành mới nhất một lần mỗi ngày.
 - Xưng tên thật `originator: web2api`, không giả làm Codex CLI.
+- Yêu cầu có `"chia_deu": true` thì mỗi lượt bắt đầu từ một tài khoản khoẻ khác nhau, dùng khi nhiều việc viết mã chạy cùng lúc. Lượt thường
+  vẫn dùng một tài khoản tới khi lỗi hoặc hết lượt.
 - **Tài khoản ChatGPT không trả phí:** trang trợ giúp của OpenAI (đọc 23/12/2026) ghi Codex có trong mọi gói, kể cả Free và Go, hạn mức ít hơn.
   Chưa gọi thử bằng tài khoản Free thật. Đăng nhập ChatGPT và nối Codex là hai việc riêng, gói nào cũng vậy: đăng nhập xong là
   xong. Muốn nối thì bấm «Liên kết Codex», hoặc tích «Liên kết Codex luôn khi đăng nhập» (`noi_kem`); nối hỏng thì tài khoản vẫn là đã đăng nhập, kèm lý do. OpenAI có thể đòi mã gửi về hộp thư, rồi đòi gắn số điện thoại trước khi cấp quyền; gặp trang đòi số

@@ -496,7 +496,12 @@ async def start_auto_login(
         totp_secret=totp_secret,
     )
     _sessions[profile] = session
+    _tasks[profile] = asyncio.create_task(_don_va_chay(session, password))
+    return session
 
+
+async def _don_va_chay(session: LoginSession, password: str) -> None:
+    profile = session.profile
     # Dọn context cũ trước khi dùng lại — CÓ HẠN, và hết giờ KHÔNG phải lỗi.
     #
     # Hàm này phải trả lời NGAY để bên gọi có phiên mà poll; mọi việc chờ tới
@@ -514,11 +519,13 @@ async def start_auto_login(
     except HoSoDangBan:
         logger.info("auto_login: hồ sơ %s đang bận lúc dọn context — "
                     "để _run_inner chờ có hạn rồi báo lý do", profile)
-    # await _nuke_profile(profile)  # REMOVED to preserve ChatGPT/Codex cache
-
-    task = asyncio.create_task(_run(session, password))
-    _tasks[profile] = task
-    return session
+    except Exception as exc:
+        session.state = "failed"
+        session.error_code = ma_loi_ban(exc) or session.error_code
+        session.error = f"Lỗi dọn trình duyệt: {type(exc).__name__}"
+        session.completed_at = time.time()
+        return
+    await _run(session, password)
 
 
 def tren_accounts(url: str) -> bool:
@@ -574,7 +581,7 @@ async def _co_phien_google(ctx) -> bool:
             continue
         if ten not in _GOOGLE_LOGIN_COOKIES:
             continue
-        if "google.com" not in mien:
+        if mien.lstrip(".") not in ("google.com", "accounts.google.com"):
             continue
         if not c.get("value"):
             continue
@@ -769,9 +776,8 @@ async def _detect_state(page) -> tuple[str, Optional[str]]:
 
     # Success heuristic — Google redirects away from accounts.google.com
     # after sign-in, typically to myaccount.google.com or service URL.
-    if "myaccount.google.com" in url or "google.com/accounts/Logout" in url:
-        return "success", None
-    if not tren_accounts(url):
+    u = urlparse(url or "")
+    if u.hostname != "accounts.google.com" or u.path == "/accounts/Logout":
         return "success", None
 
     # Generic error banner
@@ -895,7 +901,7 @@ async def do_google_login_steps(
         logger.warning("auto_login: %s — email rỗng, bỏ lượt thay vì bấm 'Tiếp theo' "
                        "trên ô trống (thứ làm Google bung captcha)", session.profile)
         return False
-    
+
     async def _click_try_again() -> bool:
         # 1. Attribute-based reliable locators
         for _sel in (
@@ -978,23 +984,36 @@ async def do_google_login_steps(
     # Khởi tạo TRƯỚC try: page.evaluate lỗi (trang đang điều hướng) thì các nhánh
     # bên dưới vẫn đọc clicked_tile → NameError, cả lượt đăng nhập chết vì một
     # lỗi tạm thời.
+    async def _bam_dung_tai_khoan() -> bool:
+        email = session.email.strip().lower()
+        # Kiểm và bấm cùng phần tử trong một lượt DOM.
+        da_bam = await page.evaluate("""(email) => {
+            const cac_o = document.querySelectorAll('div[data-identifier],li,div[role=link],div[role=button],a,div[jsname]');
+            let theo_chu = null;
+            for (const o of cac_o) {
+                const khung = o.getBoundingClientRect();
+                if (!khung.width || !khung.height || getComputedStyle(o).visibility !== 'visible') continue;
+                const dinh_danh = (o.getAttribute('data-identifier') || '').trim().toLowerCase();
+                if (dinh_danh) {
+                    if (dinh_danh === email) {
+                        o.click();
+                        return true;
+                    }
+                } else if (!theo_chu && (o.innerText || '').trim().toLowerCase() === email) {
+                    theo_chu = o;
+                }
+            }
+            if (!theo_chu) return false;
+            theo_chu.click();
+            return true;
+        }""", email)
+        return da_bam is True
+
     clicked_tile = False
     try:
-        clicked_tile = await page.evaluate(
-            """(em) => {
-                const els = Array.from(document.querySelectorAll('div[data-identifier],li,div[role=link],div[role=button],a,div[jsname]'));
-                for (const e of els) {
-                    const id = (e.getAttribute('data-identifier')||'').toLowerCase();
-                    if (id && id === em) { e.click(); return true; }
-                }
-                for (const e of els) {
-                    if ((e.innerText||'').toLowerCase().includes(em)) { e.click(); return true; }
-                }
-                return false;
-            }""", session.email.lower()
-        )
+        clicked_tile = await _bam_dung_tai_khoan()
         if clicked_tile:
-            logger.info("auto_login: clicked account tile for %s on chooser screen", session.email)
+            logger.info("auto_login: đã bấm đúng tài khoản trên màn chọn")
             await asyncio.sleep(2.0)
     except Exception:
         pass
@@ -1093,28 +1112,7 @@ async def do_google_login_steps(
             # Không có ô nhập → đang ở màn "Chọn tài khoản". Bấm đúng tile của
             # email này. BẮT BUỘC kiểm hiển thị: phần tử ẩn vẫn nhận `click()`
             # mà không xảy ra gì, và trả True là nuốt mất cả vòng thử.
-            tile = await page.evaluate(
-                """(em) => {
-                    const hien = (e) => {
-                        if (!e.offsetParent) return false;
-                        const r = e.getBoundingClientRect();
-                        return r.width > 0 && r.height > 0;
-                    };
-                    const els = Array.from(document.querySelectorAll(
-                        'div[data-identifier],li,div[role=link],div[role=button],a,div[jsname]'));
-                    for (const e of els) {
-                        const id = (e.getAttribute('data-identifier')||'').toLowerCase();
-                        if (id && id === em && hien(e)) { e.click(); return true; }
-                    }
-                    for (const e of els) {
-                        if (!hien(e)) continue;
-                        if ((e.innerText||'').toLowerCase().includes(em)) { e.click(); return true; }
-                    }
-                    return false;
-                }""", session.email.lower()
-            )
-            if tile:
-                return True
+            return await _bam_dung_tai_khoan()
         except Exception:
             pass
         return False
@@ -1159,8 +1157,7 @@ async def do_google_login_steps(
     session.message = "Đang vào ô mật khẩu..."
     pwd_input = None
     captcha_flagged = False
-    captcha_da_thu_tu_giai = False
-    tu_qua_xong_luc = 0.0
+    da_gap_captcha = False
     block_retries = 0
     tile_clicks = 0
     vong = 0
@@ -1189,7 +1186,8 @@ async def do_google_login_steps(
                         vong, block_retries, tile_clicks, session.profile)
             break
 
-        url_hien = _url_hien_tai()
+        url_hien = urlparse(_url_hien_tai()).path
+        captcha_flagged = False
         # Nhận ra reCAPTCHA bằng CHÍNH KHUNG của nó, không chỉ bằng đường dẫn.
         #
         # `_CAPTCHA_URL_PATHS` là một danh sách đường dẫn — mà danh sách thì
@@ -1202,18 +1200,11 @@ async def do_google_login_steps(
         # `iframe[src*="/recaptcha/"]` là dấu hiệu bám vào chính thứ cần nhận:
         # W2A: widget nào của reCAPTCHA cũng nạp khung `api2/anchor` (và `bframe`
         # khi bung thử thách). Đổi URL không làm hỏng dấu hiệu này.
-        co_khung_recaptcha = False
-        if not captcha_flagged:
-            try:
-                # `count()` TRẢ NGAY. `is_visible(timeout=800)` thì chờ đủ 800ms
-                # mỗi vòng khi không có khung — vòng này vốn chỉ nghỉ 2s/lượt,
-                # cộng thêm 0,8s là cắt mất ~40% số lần thử trong cùng ngân
-                # sách, đúng thứ mà chú thích "BotGuard chập chờn nên thử đủ
-                # nhiều sẽ lọt" ở dưới đang dựa vào.
-                co_khung_recaptcha = await page.locator(
-                    'iframe[src*="/recaptcha/"]').count() > 0
-            except Exception:
-                co_khung_recaptcha = False
+        try:
+            co_khung_recaptcha = await page.locator(
+                'iframe[src*="/recaptcha/"]:visible').count() > 0
+        except Exception:
+            co_khung_recaptcha = False
         # Thấy captcha thì CHƯA gọi người: `need_captcha` nghĩa là "phải có người
         # gõ trên noVNC", mà máy còn chưa thử. Bản trước đặt nó ngay ở đây, trước
         # cả lần tự tích ô — nên trong 4–6 giây máy đang tích, bên khôi phục
@@ -1221,11 +1212,7 @@ async def do_google_login_steps(
         # lúc đó, bỏ cuộc, khoá MỌI lượt đăng nhập Google 6 giờ và nhắn "chờ bạn
         # giải captcha" — dù ô đã tự tích xong ngay sau. Đo 13/09/2026 13:05:
         # ba hồ sơ Flow bị hoãn vì thế và nằm chết tới khi có người chạy tay.
-        if not captcha_flagged and (
-                co_khung_recaptcha or any(p in url_hien for p in _CAPTCHA_URL_PATHS)):
-            session.message = "Google bắt xác minh reCAPTCHA — cần thao tác trực tiếp trên noVNC"
-            logger.info("auto_login: reCAPTCHA challenge cho %s (url=%s) — dừng để người xử lý trên noVNC",
-                        session.profile, url_hien)
+        if co_khung_recaptcha or any(p in url_hien for p in _CAPTCHA_URL_PATHS):
             captcha_flagged = True
 
         try:
@@ -1250,17 +1237,9 @@ async def do_google_login_steps(
                 except Exception:
                     continue
         if captcha_flagged:
-            # THỬ TỰ GIẢI MỘT LẦN trước khi làm phiền người. Trước 12/09/2026
-            # nhánh này chỉ `sleep` rồi chờ người gõ trên noVNC — mà chủ máy
-            # đúng là mắc ở đó nên không vào nổi ô mật khẩu.
-            #
-            # Chỉ thử ĐÚNG MỘT LẦN: hỏng thì quay lại đường cũ (người gõ tay),
-            # không thử vòng vòng — càng đấm nhiều càng giống bot, chính là thứ
-            # làm Google siết thêm (xem chú thích ở `_CAPTCHA_URL_PATHS`).
-            # W2A: Ranh giới cứng — KHÔNG tự bấm ô hay giải âm thanh reCAPTCHA;
-            # gặp reCAPTCHA dừng ngay ở need_captcha để người thao tác trên noVNC.
-            if not captcha_da_thu_tu_giai:
-                captcha_da_thu_tu_giai = True
+            # Chỉ chờ người xử lý trên noVNC, không tự giải captcha.
+            if not da_gap_captcha:
+                da_gap_captcha = True
                 logger.info(
                     "auto_login: phát hiện reCAPTCHA cho %s — dừng can_nguoi, cần thao tác trên noVNC",
                     session.profile,
@@ -1272,6 +1251,10 @@ async def do_google_login_steps(
             )
             await asyncio.sleep(2.0)
             continue
+
+        if session.state == "need_captcha":
+            session.state = "running"
+            session.message = "Đang vào ô mật khẩu..."
 
         # Google chặn ("trình duyệt không an toàn" / "không thể đăng nhập") →
         # bấm "Thử lại" trước, rồi bấm lại vào mail ở dưới.
@@ -1311,7 +1294,10 @@ async def do_google_login_steps(
         await asyncio.sleep(0.6)
         # W2A: Google đã hỏi mật khẩu thì phiên cũ hết giá trị. Bỏ cookie của nó: từ đây hễ có cookie phiên là phiên MỚI
         # thật, không nhầm cookie cũ thành «đăng nhập xong»; mã xoay (PSIDTS) cũ cũng không đi cùng phiên mới.
-        await page.context.clear_cookies(name=re.compile(r"^(SID|__Secure-\dPSID(TS)?)$"))
+        await page.context.clear_cookies(
+            name=re.compile(r"^(SID|__Secure-\dPSID(TS)?)$"),
+            domain=re.compile(r"^\.?(?:accounts\.)?google\.com$"),
+        )
         await pwd_input.fill("")
         await pwd_input.press_sequentially(password, delay=40)
         await asyncio.sleep(0.6)
@@ -1327,17 +1313,20 @@ async def do_google_login_steps(
             'div[role="button"]:has-text("Tiếp theo")'
         )
         if not clicked:
-            await page.evaluate("""() => {
+            clicked = await page.evaluate("""() => {
                 const all = document.querySelectorAll('button, div[role="button"], span[role="button"]');
                 for (const el of all) {
-                    if (!el.offsetParent) continue;
+                    if (!el.offsetParent || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
                     const t = (el.innerText || '').trim().toLowerCase();
                     if (t === 'next' || t === 'tiếp theo' || t === 'tiep theo') {
                         el.click();
-                        return;
+                        return true;
                     }
                 }
+                return false;
             }""")
+        # Chỉ lượt đã gửi mật khẩu thật mới được coi là đã thử nó; vào bằng phiên có sẵn thì chưa.
+        session.da_thu_mat_khau = bool(clicked)
     except Exception as exc:
         session.state = "failed"
         session.error_code = ma_loi_ban(exc) or session.error_code
@@ -1353,7 +1342,7 @@ async def _cau_bao_o_mat_khau(page) -> str:
     """Nguyên văn câu Google ghi dưới ô mật khẩu («Mật khẩu của bạn đã thay đổi 22 ngày trước»), kèm dấu mở đầu. Rỗng nếu không đọc được."""
     try:
         cau = await page.locator('input[type="password"][aria-invalid="true"]').first.evaluate(
-            """(o) => {
+            r"""(o) => {
                 const chu = (e) => ((e && e.innerText) || '').replace(/\s+/g, ' ').trim();
                 for (const ten of ['aria-errormessage', 'aria-describedby'])
                     for (const id of (o.getAttribute(ten) || '').split(' ').filter(Boolean)) {
@@ -1378,6 +1367,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
     tới hết trần."""
     deadline = time.time() + han_giay
     picker_clicked = False
+    loi_gui_ma = False
     # Vòng này TRƯỚC 12/09/2026 không ghi lại thứ nó nhìn thấy. Lượt hỏng
     # 21:35–21:39 vì thế chỉ để lại bốn phút log "method-picker ..." giống hệt
     # nhau: không biết trang nào đang mở, không biết còn dòng chọn nào không.
@@ -1637,13 +1627,12 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                         pass
                 
                 if not has_other:
-                    try:
-                        body_text = await page.evaluate("() => document.body.innerText")
-                        logger.error("auto_login: 'Thử cách khác' NOT FOUND in need_code! Body text: %r", (body_text or "")[:1000].replace('\n', ' '))
-                    except Exception:
-                        pass
+                    logger.info("auto_login: không thấy Thử cách khác — trang=%s, "
+                                "%d dòng chọn, khung reCAPTCHA=%s",
+                                duong_trang or "?", so_dong_chon, co_khung_captcha)
                 
-                if has_other:
+                if has_other and not session.pending_code:
+                    session.state = "running"
                     session.message = "Google yêu cầu Security Code, bỏ qua để bấm Thử cách khác..."
                     await asyncio.sleep(1.0)
                     continue
@@ -1655,15 +1644,18 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                 logger.info("auto_login: TOTP auto for %s", session.profile)
                 await asyncio.sleep(1.0)
             else:
-                session.message = "Can ma 2FA"
-                code_deadline = time.time() + 180
+                session.message = "Không gửi được mã 2FA" if loi_gui_ma else "Can ma 2FA"
+                code_deadline = min(deadline, time.time() + 180)
+                doi_cach = False
                 while time.time() < code_deadline and not session.pending_code:
-                    await asyncio.sleep(1.0)
+                    await asyncio.sleep(min(1.0, code_deadline - time.time()))
+                    if time.time() >= code_deadline or session.pending_code:
+                        break
                     if await _already_logged_in(ctx):
                         session.state = "running"
                         session.message = "Google login OK"
                         return True
-                    if not picker_clicked:
+                    if not picker_clicked and lan_cach_khac < _CACH_KHAC_TOI_DA:
                         try:
                             has_other = await page.evaluate("""() => {
                                 const btns = Array.from(document.querySelectorAll('button, div[role="button"], span[role="button"], a, li'));
@@ -1675,20 +1667,32 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                                 return false;
                             }""")
                             if has_other:
+                                doi_cach = True
                                 break
                         except Exception:
                             pass
-                if not session.pending_code:
-                    if await _already_logged_in(ctx):
-                        session.state = "running"
-                        session.message = "Google login OK"
-                        return True
+                if await _already_logged_in(ctx):
+                    session.state = "running"
+                    session.message = "Google login OK"
+                    return True
+                bay_gio = time.time()
+                if bay_gio >= deadline:
+                    break
+                if bay_gio >= code_deadline:
                     session.state = "failed"
                     session.error = "Khong nhan duoc ma 2FA trong 3 phut"
-                    session.completed_at = time.time()
+                    session.completed_at = bay_gio
                     return False
+                if doi_cach and not session.pending_code:
+                    session.state = "running"
+                    session.message = "Google yêu cầu Security Code, bỏ qua để bấm Thử cách khác..."
+                    continue
                 code = session.pending_code
                 session.pending_code = None
+                loi_gui_ma = False
+                session.state = "running"
+            if time.time() >= deadline:
+                break
             # Fill code with fill() for reliability on input[type=tel]
             filled = False
             for sel in _2FA_CODE_SELECTORS:
@@ -1697,10 +1701,7 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                     if await loc.count() > 0:
                         await loc.click(timeout=2000)
                         await loc.fill('')
-                        await asyncio.sleep(random.uniform(0.3, 0.6))
                         await loc.fill(code)
-                        await asyncio.sleep(0.3)
-                        await loc.press("Enter")
                         # Không ghi mã ra log, kể cả mã dùng một lần.
                         logger.info("auto_login: filled 2FA code via selector=%s", sel)
                         filled = True
@@ -1708,8 +1709,13 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                 except Exception:
                     continue
             if not filled:
-                logger.warning("auto_login: could not fill 2FA code with any selector")
-            await asyncio.sleep(0.5)
+                session.state = "failed"
+                session.error = "Không điền được mã 2FA"
+                session.message = session.error
+                session.completed_at = time.time()
+                return False
+            if time.time() >= deadline:
+                break
             clicked = await _safe_click(
                 page,
                 'button:has-text("Next")', 'button:has-text("Tiếp theo")',
@@ -1717,16 +1723,53 @@ async def _vong_2fa(session: LoginSession, page, ctx,
                 '#totpNext button', '#submit',
                 'button[jsname="LgbsSe"]:visible',
             )
+            if time.time() >= deadline:
+                break
             if not clicked:
-                await page.evaluate("""() => {
-                    const all = document.querySelectorAll('button, div[role="button"], span[role="button"]');
-                    for (const el of all) {
-                        if (!el.offsetParent) continue;
-                        const t = (el.innerText || '').trim().toLowerCase();
-                        if (t.includes('tiếp theo') || t.includes('next')) { el.click(); return true; }
-                    }
-                    return false;
-                }""")
+                try:
+                    clicked = await page.evaluate("""() => {
+                        const all = document.querySelectorAll('button, div[role="button"], span[role="button"]');
+                        for (const el of all) {
+                            if (!el.offsetParent || el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+                            const t = (el.innerText || '').trim().toLowerCase();
+                            if (t.includes('tiếp theo') || t.includes('next')) { el.click(); return true; }
+                        }
+                        return false;
+                    }""")
+                except Exception:
+                    clicked = False
+            if not clicked:
+                if await _already_logged_in(ctx):
+                    session.state = "running"
+                    session.message = "Google login OK"
+                    return True
+                if time.time() >= deadline:
+                    break
+                try:
+                    await loc.press("Enter", timeout=min(2000, (deadline - time.time()) * 1000))
+                except Exception:
+                    session.state = "failed"
+                    session.error = "Không gửi được mã 2FA"
+                    session.message = session.error
+                    session.completed_at = time.time()
+                    return False
+                session.state = "running"
+                session.message = "Đang kiểm tra bước xác minh..."
+                han_enter = min(deadline, time.time() + 15.0)
+                while time.time() < han_enter:
+                    if await _already_logged_in(ctx):
+                        session.message = "Google login OK"
+                        return True
+                    buoc_sau, _ = await _detect_state(page)
+                    if buoc_sau != "need_code":
+                        break
+                    await asyncio.sleep(min(0.5, han_enter - time.time()))
+                else:
+                    # Ô mã vẫn hiện không có nghĩa Google đã từ chối mã.
+                    loi_gui_ma = True
+                    session.state = "need_code"
+                    session.message = "Không gửi được mã 2FA"
+                continue
             session.state = "running"
             session.message = "Đã gửi mã, đang xác minh..."
             await asyncio.sleep(5.0)

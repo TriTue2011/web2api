@@ -337,6 +337,53 @@ macro_rules! mau {
     }};
 }
 
+/// Số tiền đứng sau ký hiệu tiền tệ, dùng chung khi phân loại dấu `$` mở khoản tiền và khi đọc tiền kèm đơn vị.
+const MAU_SO_TIEN: &str = r"\d+(?:[.,]\d+)*";
+
+fn mau_tien_truoc() -> &'static Regex {
+    mau!(format!(r"(?:\A|[^\w$€£¥])([$€£¥]\s?({MAU_SO_TIEN}))"))
+}
+
+fn so_tien(t: &str, i: usize) -> Option<&str> {
+    let dau = t[..i].char_indices().next_back().map_or(0, |(k, _)| k);
+    // Neo ở đầu lát cắt: chỉ xét khoản tiền tại chỗ, không quét tới cuối chuỗi ở mỗi dấu `$`.
+    let m = mau!(format!(r"^(?:[^\w$€£¥])?([$€£¥]\s?(?:{MAU_SO_TIEN}))")).captures(&t[dau..])?.get(1)?;
+    (m.start() == i - dau).then(|| &t[i + 1..dau + m.end()])
+}
+
+/// Chỉ xét lời dẫn trong cùng câu, không lấy nhãn của số trước. Dấu chấm liền trước chữ
+/// («.NET») không phải hết câu nên không cắt lời dẫn ở đó.
+fn loi_dan(truoc: &str) -> &str {
+    let mut dau = 0;
+    for (i, c) in truoc.char_indices() {
+        let sau = truoc[i + c.len_utf8()..].chars().next();
+        if matches!(c, ',' | ';' | '!' | '?' | '\n')
+            || c == '.' && sau.is_none_or(|s| s.is_whitespace())
+        {
+            dau = i + c.len_utf8();
+        }
+    }
+    truoc[dau..]
+        .trim_end_matches(|c: char| c.is_whitespace() || matches!(c, ':' | '(' | '[' | '{' | '"' | '“' | '«'))
+}
+
+fn la_phien_ban(truoc: &str) -> bool {
+    mau!(r"(?i)\bphiên\s+bản\s*:?(?:\s+\.?[\p{L}\p{M}\d]+)*\z").is_match(truoc)
+}
+
+/// Sau hệ số phải là các thành phần của biểu thức, không phải lời văn giữa hai khoản tiền.
+/// Tích hai biến liền nhau («xy») trong biểu thức có phép toán vẫn là công thức.
+fn cong_thuc_so(nd: &str) -> bool {
+    if !mau!(r"^(?:\d+(?:[.,]\d+)*|\\[a-zA-Z]+|[a-zA-Z]|[ \t()+*/=^_{}<>×÷·−-])+$").is_match(nd)
+        || nd.ends_with(['+', '-', '*', '/', '=', '<', '>', '^', '_', '(', '{', '×', '÷', '·', '−'])
+    {
+        return false;
+    }
+    let sach = mau!(r"\\[a-zA-Z]+").replace_all(nd, "");
+    let co_phep_toan = nd.contains(['+', '-', '*', '/', '=', '<', '>', '^', '×', '÷', '·', '−']);
+    mau!(r"[a-zA-Z]+").find_iter(&sach).all(|m| m.as_str().len() < 2 || m.as_str().len() == 2 && co_phep_toan)
+}
+
 struct Dich {
     t: String,
     doi: usize,
@@ -384,11 +431,46 @@ impl Dich {
     fn trinh_bay(&mut self) {
         self.bo(mau!(r"([\x{10000}-\x{10ffff}\x{2600}-\x{27bf}\x{2300}-\x{23ff}\x{2b50}-\x{2b55}\x{fe00}-\x{fe0f}\x{200d}]+)"));
         self.thay(mau!(r"(?s)(\$\$(.+?)\$\$)"), |_, c| Some(latex(&c[2])));
-        // «$50 và $60» là tiền: chỉ coi là công thức khi bên trong có dấu của công thức hoặc chỉ là một ký hiệu.
-        self.thay(mau!(r"(\$([^$\n]+)\$)"), |_, c| {
-            let nd = c[2].trim();
-            (nd.contains(['\\', '=', '^', '_', '+', '<', '>', '*', '{']) || !nd.contains(|c: char| c.is_ascii_digit() || c == ' ')).then(|| latex(nd))
-        });
+        // Phân loại dấu `$` mở khoản tiền trước khi ghép cặp LaTeX, bằng đúng nhận diện số tiền của `tien_don_vi`:
+        // «$50 + $20» là hai khoản tiền, không ghép thành một công thức; «$E = mc^2$» vẫn là công thức thật.
+        {
+            let t = std::mem::take(&mut self.t);
+            let b = t.as_bytes();
+            let mut ra = String::with_capacity(t.len());
+            let mut i = 0;
+            while i < t.len() {
+                if b[i] == b'$' {
+                    let sau = &t[i + 1..];
+                    let dong = sau.find(['$', '\n']).filter(|&j| sau.as_bytes()[j] == b'$' && j > 0);
+                    if let Some(j) = dong {
+                        let nd = sau[..j].trim();
+                        // Xét trọn biểu thức trước khi dùng dấu mở khoản tiền làm dấu mở LaTeX.
+                        if let Some(so) = so_tien(&t, i)
+                            && (!cong_thuc_so(nd)
+                                || sau[..j].ends_with([' ', '\t', '(']) && so_tien(&t, i + 1 + j).is_some())
+                        {
+                            ra.push('$');
+                            ra.push_str(so);
+                            i += 1 + so.len();
+                            continue;
+                        }
+                        if nd.contains(['\\', '=', '^', '_', '+', '<', '>', '*', '{'])
+                            || !nd.contains(|c: char| c.is_ascii_digit() || c == ' ')
+                            || so_tien(&t, i).is_some() && cong_thuc_so(nd)
+                        {
+                            ra.push_str(&latex(nd));
+                            self.doi += 1;
+                            i += j + 2;
+                            continue;
+                        }
+                    }
+                }
+                let Some(c) = t[i..].chars().next() else { break };
+                ra.push(c);
+                i += c.len_utf8();
+            }
+            self.t = ra;
+        }
         self.bo(mau!(r"(?m)^([ \t]*```[^\n]*(?:\n|\z))"));
         self.thay(mau!(r"(?m)((?:^[ \t]*\|[^\n]+\|[ \t]*(?:\n|\z))+)"), |_, c| {
             let vach = mau!(r"^\|\s*:?-[-| :]*\|$");
@@ -410,11 +492,25 @@ impl Dich {
         });
     }
 
-    /// Gạch đầu dòng bỏ đi. «-5 quả» đứng một mình đầu dòng là số âm, nhưng nhiều dòng cùng mở bằng dấu trừ là danh sách.
+    /// Giữ dấu âm trước số, trừ danh sách số lượng có từ chỉ loại.
     fn gach_dau_dong(&mut self) {
         self.bo(mau!(r"(?m)^([ \t]*[-–—•*+][ \t]+)"));
         if mau!(r"(?m)^[ \t]*[-–—]\S").find_iter(&self.t).count() > 1 {
-            self.bo(mau!(r"(?m)^([ \t]*[-–—])[^\s-]"));
+            self.bo(mau!(r"(?m)^([ \t]*[-–—])[^\s\-0-9]"));
+            let so_luong = mau!(r"(?m)^([ \t]*[-–—])\d+[ \t]+(?:quả|con|cái|chiếc|viên|chai|gói|suất)\b");
+            // Đã chắc là danh sách (nhiều dòng gạch đầu dòng) thì một dòng số lượng cũng là mục, không phải số âm.
+            if so_luong.is_match(&self.t) {
+                let mut bien_dong = false;
+                let mut cuoi = 0;
+                self.thay(so_luong, |t, c| {
+                    let dau = c.get(1)?.start();
+                    if let Some(dan) = t[cuoi..dau].lines().rev().find(|d| !d.trim().is_empty()) {
+                        bien_dong = mau!(r"(?i)\bbiến\s+động\b").is_match(dan);
+                    }
+                    cuoi = t[dau..].find('\n').map_or(t.len(), |i| dau + i);
+                    (!bien_dong).then(String::new)
+                });
+            }
         }
         // Đứng trước số là dấu trừ khi phía trước không phải số hay chữ («trừ 5 -3» và «0-100» không phải số âm).
         self.thay(mau!(r"(?:\A|[\s(:,])([-−])\d"), |t, c| {
@@ -434,6 +530,33 @@ impl Dich {
             let mut p = u.split('/').filter(|p| !p.is_empty());
             let may = p.next()?.split('.').filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" chấm ");
             Some(p.fold(may, |r, p| format!("{r} gạch chéo {}", p.replace(['-', '_', '.'], " "))))
+        });
+        // Địa chỉ IPv4 đứng riêng đọc từng nhóm, không ghép thành một số hàng trăm tỷ. Xét cả cụm bằng `Ipv4Addr`
+        // nên nhóm có số 0 dẫn đầu («1.000.000.005») không phải địa chỉ mà là số hàng nghìn. Cụm vừa là IPv4 vừa là
+        // số hàng nghìn thì xét cả lời dẫn phía trước và đơn vị phía sau.
+        self.thay(mau!(r"(?:\A|[^\w.])(\d{1,3}(?:\.\d{1,3}){3}(?:,\d+)?)(?:[^\w.]|\.(?:[^\w]|\z)|\z)"), |t, c| {
+            let s = &c[1];
+            if s.contains(',') {
+                return None;
+            }
+            s.parse::<std::net::Ipv4Addr>().ok()?;
+            let m = c.get(1)?;
+            let truoc = loi_dan(&t[..m.start()]);
+            if la_phien_ban(truoc) {
+                return None;
+            }
+            if s.split('.').skip(1).all(|p| p.len() == 3) {
+                let sau = t[m.end()..].trim_start_matches(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '}' | '"' | '”' | '»'));
+                let don_vi = mau!(format!(r"(?i)^(?:{DEM_DUOC}|{}|{})(?:\W|\z)",
+                    chon(TIEN_TE.iter().map(|d| d.0)), chon(DON_VI.iter().map(|d| d.0))));
+                let tong = mau!(r"(?i)\b(?:tổng|số\s+lượng|doanh\s+thu|chi\s+phí|số\s+tiền)(?:\s+[\p{L}\p{M}\d]+)*\z");
+                // Đơn vị tiền trong ngoặc của nhãn ngay trước dấu hai chấm («Giá bán (VNĐ): …») cũng là lời dẫn tiền.
+                let tien_trong_ngoac = mau!(format!(r"(?i)\(\s*(?:{})\s*\)\z", chon(TIEN_TE.iter().map(|d| d.0))));
+                if truoc.ends_with(['$', '€', '£', '¥']) || tong.is_match(truoc) || tien_trong_ngoac.is_match(truoc) || don_vi.is_match(sau) {
+                    return None;
+                }
+            }
+            Some(s.replace('.', " chấm "))
         });
     }
 
@@ -573,7 +696,7 @@ impl Dich {
 
     /// Tiền và đơn vị đứng sau số, kể cả dạng «trên mỗi» (đ/kg, km/ngày).
     fn tien_don_vi(&mut self) {
-        self.thay(mau!(r"(?:\A|[^\w$€£¥])([$€£¥]\s?(\d+(?:[.,]\d+)*))"), |_, c| {
+        self.thay(mau_tien_truoc(), |_, c| {
             let ten = M_TIEN.get(&*c[1].chars().next()?.to_string())?;
             Some(format!("{} {ten}", so_hoac_nguyen(&c[2])))
         });
@@ -600,8 +723,11 @@ impl Dich {
         });
         // Số còn lại: hàng nghìn và thập phân dấu phẩy. Dấu chấm kiểu «8.5» còn là số mục, số phiên bản nên chỉ đổi khi đếm được.
         self.thay(mau!(format!(r"(?:\A|[^\w.,])(\d+\.\d{{1,2}})\s+(?:{DEM_DUOC})(?:\W|\z)")), |_, c| doc_so_viet(&c[1]));
-        self.thay(mau!(r"(?:\A|[^\w.,])(\d+(?:[.,]\d+)+)(?:[.,]*(?:[^\w.,]|\z))"), |_, c| {
+        self.thay(mau!(r"(?:\A|[^\w.,])(\d+(?:[.,]\d+)+)(?:[.,]*(?:[^\w.,]|\z))"), |t, c| {
             let s = &c[1];
+            if s.matches('.').count() == 3 && la_phien_ban(loi_dan(&t[..c.get(1)?.start()])) {
+                return None;
+            }
             (s.contains(',') || s.split('.').skip(1).all(|p| p.len() == 3)).then(|| doc_so_viet(s)).flatten()
         });
         self.thay(mau!(r"\w([²³])"), |_, c| Some(if &c[1] == "²" { " bình phương" } else { " lập phương" }.into()));
@@ -836,11 +962,13 @@ impl crate::AppState {
 
 impl ModuleRust for DocVietTat {
     fn kiem(&self) -> BoxFuture<'_, Result<Map<String, Value>, String>> {
-        Box::pin(async { Ok(Map::new()) })
+        let goc = self.goc.clone();
+        Box::pin(async move { doc_so_day(&goc).map(|_| Map::new()) })
     }
 
     fn suc_khoe(&self) -> BoxFuture<'_, Value> {
-        Box::pin(async { json!({"ok": true}) })
+        let goc = self.goc.clone();
+        Box::pin(async move { doc_so_day(&goc).map_or_else(|e| json!({"ok": false, "loi": e}), |_| json!({"ok": true})) })
     }
 
     fn thiet_bi(self: Arc<Self>) -> Option<Arc<dyn NguonThucThe>> {
@@ -858,7 +986,7 @@ impl NguonThucThe for DocVietTat {
     }
 
     fn thuc_the(&self) -> BoxFuture<'_, Result<Vec<Value>, String>> {
-        let ds = vec![json!({"id": format!("{}.chuan_hoa", self.tien_to), "ten": "Chuẩn hoá chữ đọc tiếng Việt", "loai": "cong_cu", "rui_ro_mac_dinh": "doc",
+        let ds = vec![json!({"id": format!("{}.chuan_hoa", self.tien_to), "ten": "Chuẩn hoá chữ đọc tiếng Việt", "loai": "cong_cu", "rui_ro_mac_dinh": "doc", "dung_ngay": true,
             "tinh_nang": [{
                 "hanh_dong": "chuan_hoa_doc",
                 "mo_ta": "Đổi số, ngày giờ, tiền, đơn vị, viết tắt, công thức hoá học thành chữ để máy đọc thành tiếng đúng",
@@ -885,8 +1013,13 @@ impl NguonThucThe for DocVietTat {
 
     fn trang_thai(&self, ids: Vec<String>) -> BoxFuture<'_, Result<BTreeMap<String, Value>, String>> {
         let co = format!("{}.chuan_hoa", self.tien_to);
+        let goc = self.goc.clone();
         Box::pin(async move {
-            Ok(ids.into_iter().filter(|i| *i == co).map(|i| (i, json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true}))).collect())
+            let tt = match doc_so_day(&goc) {
+                Ok(_) => json!({"gia_tri": "san_sang", "don_vi": null, "luc": ghi_iso_utc_secs(unix_now_secs()), "hop_le": true}),
+                Err(e) => json!({"gia_tri": null, "don_vi": null, "luc": null, "hop_le": false, "loi": e}),
+            };
+            Ok(ids.into_iter().filter(|i| *i == co).map(|i| (i, tt.clone())).collect())
         })
     }
 
@@ -1002,6 +1135,18 @@ mod tests {
             ("Nước H₂O và ion Ca²⁺", "Nước hát hai ô và ion xê a hai cộng"),
             ("Họp 8h-10h, 7:05 tháng 11/2025, chạy 36h", "Họp 8 giờ đến 10 giờ, 7 giờ 5 phút tháng 11 năm 2025, chạy 36 giờ"),
             ("-5 quả trứng\n-3 quả cam", "5 quả trứng\n3 quả cam"),
+            ("-5 quả trứng\n-rau", "5 quả trứng\nrau"),
+            ("-5 độ C vào sáng sớm\n-2 độ C vào buổi trưa", "âm 5 độ C vào sáng sớm\nâm 2 độ C vào buổi trưa"),
+            ("Tổng chi phí: $50 + $20", "Tổng chi phí: 50 đô la Mỹ + 20 đô la Mỹ"),
+            ("Công thức $2 + 3 = 5$", "Công thức 2 + 3 = 5"),
+            ("Công thức $2 × 3 = 6$", "Công thức 2 × 3 = 6"),
+            ("Tổng $50 + $20 + $30", "Tổng 50 đô la Mỹ + 20 đô la Mỹ + 30 đô la Mỹ"),
+            ("Giá $50 + $x^2$", "Giá 50 đô la Mỹ + x^2"),
+            ("Giá $50 và công thức $E = mc^2$", "Giá 50 đô la Mỹ và công thức E = mc^2"),
+            ("Công thức $E = mc^2$ và giá $50", "Công thức E = mc^2 và giá 50 đô la Mỹ"),
+            ("Địa chỉ router là 240.168.100.100", "Địa chỉ router là 240 chấm 168 chấm 100 chấm 100"),
+            ("Tổng 100.100.100.100 đồng", "Tổng một trăm tỷ một trăm triệu một trăm nghìn một trăm đồng"),
+            ("Tổng 100.100.100.100 kg", "Tổng một trăm tỷ một trăm triệu một trăm nghìn một trăm ki lô gam"),
             ("Ngày lễ 2-9 là Quốc khánh, tỉ lệ 1:20", "Ngày lễ 2-9 là Quốc khánh, tỉ lệ 1:20"),
             ("Cài đặt → Mạng, phiên bản 1.2.3, mục 8.5", "Cài đặt → Mạng, phiên bản 1.2.3, mục 8.5"),
             ("Mua 2tr5, còn 1.200.500 đ", "Mua 2 triệu 5, còn một triệu hai trăm nghìn năm trăm đồng"),
@@ -1012,6 +1157,21 @@ mod tests {
         ] {
             assert_eq!(doc(a), b, "{a}");
         }
+    }
+
+    #[test]
+    fn dau_mo_khoan_tien_sau_khong_dong_cong_thuc() {
+        assert_eq!(doc("Giá $50 + 5 và $20"), "Giá 50 đô la Mỹ + 5 và 20 đô la Mỹ");
+        assert_eq!(doc("Giá $50 + 5 và $ 20"), "Giá 50 đô la Mỹ + 5 và 20 đô la Mỹ");
+        assert_eq!(doc("Công thức $2 + 3 = 5$ và giá $20"), "Công thức 2 + 3 = 5 và giá 20 đô la Mỹ");
+    }
+
+    #[test]
+    fn dia_chi_ba_nhom_cuoi_dai_ba_chu_so_khong_doc_thanh_hang_ty() {
+        let dia_chi = std::net::Ipv4Addr::new(240, 123, 145, 167);
+        assert_eq!(doc(&format!("Địa chỉ router là {dia_chi}.")), "Địa chỉ router là 240 chấm 123 chấm 145 chấm 167.");
+        let phien_ban = doc("Phiên bản: .NET 1.2.3.4");
+        assert!(phien_ban.contains("1.2.3.4") && !phien_ban.contains("chấm"), "{phien_ban}");
     }
 
     #[test]
@@ -1094,6 +1254,27 @@ mod tests {
         let chu = format!("{rieng} \u{e000}0\u{e001} HN AB, 2kg");
         let (doc, _, _) = chuan_hoa_voi_so(&chu, &so);
         assert_eq!(doc, format!("{rieng} \u{e000}0\u{e001} AB 2kg đã dạy, 2 ki lô gam"));
+    }
+
+    #[test]
+    fn so_hong_thi_kiem_suc_khoe_trang_thai_deu_bao_loi() {
+        let goc = std::env::temp_dir().join(format!("doc-viet-tat-so-hong-{}", std::process::id()));
+        std::fs::create_dir_all(&goc).expect("tạo thư mục tạm");
+        std::fs::write(tep_so(&goc), "không phải JSON").expect("ghi sổ hỏng");
+        let m = DocVietTat { id: "thu".into(), tien_to: "thu".into(), goc: Arc::new(goc.clone()) };
+        let may = tokio::runtime::Builder::new_current_thread().build().expect("tạo máy chạy");
+        let (kiem, suc_khoe, trang_thai) = may.block_on(async {
+            let kiem = m.kiem().await;
+            let suc_khoe = m.suc_khoe().await;
+            let trang_thai = m.trang_thai(vec!["thu.chuan_hoa".into()]).await.expect("trạng thái");
+            (kiem, suc_khoe, trang_thai)
+        });
+        let _ = std::fs::remove_dir_all(&goc);
+        assert!(kiem.is_err());
+        assert_eq!(suc_khoe["ok"], false, "{suc_khoe}");
+        assert_eq!(trang_thai["thu.chuan_hoa"]["hop_le"], false, "{trang_thai:?}");
+        assert_eq!(trang_thai["thu.chuan_hoa"]["gia_tri"], Value::Null, "{trang_thai:?}");
+        assert!(trang_thai["thu.chuan_hoa"]["loi"].as_str().is_some_and(|l| !l.is_empty()));
     }
 
     #[test]

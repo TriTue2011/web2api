@@ -53,7 +53,7 @@ impl NhaCungCapChat for AiGia {
         ["chat", "anh", "anh_sua"].map(str::to_string).to_vec()
     }
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        [("gia/chu", "chat"), ("gia/ve", "anh")].map(|(id, k)| ThongTinModel { id: id.into(), nhan: None, kha_nang: vec![k.into()] }).to_vec()
+        [("gia/chu", "chat"), ("gia/ve", "anh")].map(|(id, k)| ThongTinModel { id: id.into(), nhan: None, kha_nang: vec![k.into()], muc: vec![] }).to_vec()
     }
     fn chat<'a>(&'a self, than: &'a Value, _: bool) -> BoxFutureChat<'a> {
         Box::pin(async move {
@@ -92,6 +92,37 @@ fn may(tam: &Tam, cham: u64) -> AppState {
     st
 }
 
+/// Chỉ trả video khi bài kiểm thử cho phép.
+struct VideoGia {
+    bat_dau: tokio::sync::Notify,
+    xong: tokio::sync::Notify,
+    hong: bool,
+}
+
+impl NhaCungCapChat for VideoGia {
+    fn id(&self) -> &str { "phim" }
+    fn ten(&self) -> &str { "Phim giả" }
+    fn tien_to(&self) -> &str { "phim" }
+    fn cung_cap(&self) -> Vec<String> { vec!["video".into()] }
+    fn danh_sach_models(&self) -> Vec<ThongTinModel> {
+        vec![ThongTinModel { id: "phim/ve".into(), nhan: None, kha_nang: vec!["video".into()], muc: vec![] }]
+    }
+    fn chat<'a>(&'a self, _: &'a Value, _: bool) -> BoxFutureChat<'a> {
+        Box::pin(async { panic!("không gọi chat ở nguồn video") })
+    }
+    fn goi_kha_nang<'a>(&'a self, kha_nang: &'a str, _: &'a Value) -> BoxFutureTho<'a> {
+        Box::pin(async move {
+            assert_eq!(kha_nang, "video");
+            self.bat_dau.notify_one();
+            if self.hong {
+                return Ok(PhanHoiTho { ma: 500, kieu: "application/json".into(), than: Vec::new(), retry_after: None });
+            }
+            self.xong.notified().await;
+            Ok(PhanHoiTho { ma: 200, kieu: "video/mp4".into(), than: vec![1, 2, 3], retry_after: None })
+        })
+    }
+}
+
 async fn cho_xong(st: &AppState, khoa: &str, id: &str) -> Value {
     for _ in 0..200 {
         let (_, v) = goi(st, "GET", &format!("/v1/editable-file-tasks?ids={id}"), Some(khoa), Value::Null).await;
@@ -106,6 +137,72 @@ async fn cho_xong(st: &AppState, khoa: &str, id: &str) -> Value {
 async fn tai(st: &AppState, duong: &str) -> (u16, HeaderMap, Vec<u8>) {
     let r = tao_router(st.clone()).oneshot(Request::builder().uri(duong).header("host", "127.0.0.1").body(Body::empty()).expect("yêu cầu")).await.expect("gọi");
     (r.status().as_u16(), r.headers().clone(), to_bytes(r.into_body(), 8 << 20).await.expect("thân").to_vec())
+}
+
+/// Chỉ đổi kích thước trong đầu JPEG, không cấp phát ảnh lớn.
+fn dau_jpeg(rong: u16, cao: u16) -> Vec<u8> {
+    let mut c = Cursor::new(Vec::new());
+    image::RgbImage::new(1, 1).write_to(&mut c, ImageFormat::Jpeg).expect("jpeg");
+    let mut b = c.into_inner();
+    let i = b.windows(2).position(|w| w == [0xff, 0xc0]).expect("khung JPEG");
+    b[i + 5..i + 7].copy_from_slice(&cao.to_be_bytes());
+    b[i + 7..i + 9].copy_from_slice(&rong.to_be_bytes());
+    let kich = image::ImageReader::new(Cursor::new(&b)).with_guessed_format().expect("định dạng").into_dimensions().expect("kích thước");
+    assert_eq!(kich, (u32::from(rong), u32::from(cao)));
+    b
+}
+
+#[tokio::test]
+async fn ppt_va_psd_tu_choi_anh_qua_nhieu_diem_truoc_khi_tao_tac_vu() {
+    let tam = Tam::tao(&[]);
+    let [a, ..] = khoa(&tam);
+    let st = may(&tam, 0);
+    let nho = B64.encode(png(&canh(true)));
+    let to = B64.encode(dau_jpeg(4001, 4000));
+    for duong in ["/v1/ppt/generations", "/v1/psd/generations"] {
+        for ds in [json!([to]), json!([nho, format!("data:image/jpeg;base64,{to}")])] {
+            let than = json!({"prompt": "Ô đỏ", "base64_images": ds});
+            let (ma, v) = goi(&st, "POST", duong, Some(&a), than).await;
+            assert_eq!(ma, 400, "{duong} {v}");
+            assert_eq!(v["error"]["code"], "image_too_many_pixels", "{duong} {v}");
+            assert!(v["error"]["message"].as_str().is_some_and(|s| s.contains("vượt giới hạn") && s.contains("điểm ảnh")), "{v}");
+        }
+    }
+    let (ma, v) = goi(&st, "GET", "/v1/editable-file-tasks", Some(&a), Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["items"], json!([]), "{v}");
+}
+
+#[tokio::test]
+async fn anh_hong_va_anh_qua_nhieu_diem_bi_tu_choi_ngay() {
+    let tam = Tam::tao(&[]);
+    let [a, ..] = khoa(&tam);
+    let st = may(&tam, 0);
+    // Vượt trần điểm ảnh trong giới hạn cạnh bị từ chối ngay; giới hạn cạnh kiểm riêng ở mo_anh.
+    let than = json!({"prompt": "Ô đỏ", "base64_images": [B64.encode(dau_jpeg(4001, 4000))]});
+    let (ma, v) = goi(&st, "POST", "/v1/editable-file-tasks", Some(&a), than).await;
+    assert_eq!(ma, 400, "{v}");
+    assert_eq!(v["error"]["code"], "image_too_many_pixels", "{v}");
+    let hong = b"\x89PNG\r\n\x1a\n";
+    let than = json!({"prompt": "Ô đỏ", "base64_images": [B64.encode(hong)]});
+    let (ma, v) = goi(&st, "POST", "/v1/editable-file-tasks", Some(&a), than).await;
+    assert_eq!(ma, 400, "{v}");
+    assert_eq!(v["error"]["code"], "invalid_images", "{v}");
+    let (ma, v) = goi(&st, "GET", "/v1/editable-file-tasks", Some(&a), Value::Null).await;
+    assert_eq!(ma, 200, "{v}");
+    assert_eq!(v["items"], json!([]), "{v}");
+}
+
+#[tokio::test]
+async fn psd_nhan_anh_nho_hop_le() {
+    let tam = Tam::tao(&[]);
+    let [a, ..] = khoa(&tam);
+    let st = may(&tam, 0);
+    let than = json!({"base64_images": [B64.encode(png(&canh(true)))]});
+    let (ma, v) = goi(&st, "POST", "/v1/psd/generations", Some(&a), than).await;
+    assert_eq!(ma, 200, "{v}");
+    let v = cho_xong(&st, &a, v["id"].as_str().expect("mã")).await;
+    assert_eq!(v["status"], "success", "{v}");
 }
 
 #[tokio::test]
@@ -209,6 +306,71 @@ async fn quyen_va_tai_nguyen_cua_nguoi_khac() {
 }
 
 #[tokio::test]
+async fn video_nen_theo_tran_dong_thoi_ma_khong_chan_hoi_trang_thai() {
+    let tam = Tam::tao(&[]);
+    let [a, b, ..] = khoa(&tam);
+    let mut st = may(&tam, 0);
+    st.cau_hinh.khach_dong_thoi = Some(1);
+    st.bo_dem_dong_thoi = may_chu::xac_thuc::BoDemDongThoi::moi(None, Some(1));
+    let phim = Arc::new(VideoGia { bat_dau: tokio::sync::Notify::new(), xong: tokio::sync::Notify::new(), hong: false });
+    st.nha_cung_cap.dang_ky(phim.clone());
+    let (ma, v) = goi(&st, "POST", "/v1/videos", Some(&a), json!({"model": "phim/ve", "prompt": "Ô đỏ"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let duong = format!("/v1/videos/{}", v["id"].as_str().expect("mã video"));
+    tokio::time::timeout(Duration::from_secs(5), phim.bat_dau.notified()).await.expect("đã bắt đầu tạo video");
+    let chat = json!({"model": "gia/chu", "messages": [{"role": "user", "content": "Ô đỏ"}]});
+    let video = json!({"model": "phim/ve", "prompt": "Ô xanh"});
+    let (ma, v) = goi(&st, "POST", "/v1/videos", Some(&a), video.clone()).await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (429, Some("too_many_videos")), "{v}");
+    // Video chạy nền không giữ chỗ của khoá: vẫn hỏi được trạng thái và trò chuyện.
+    let (ma, v) = goi(&st, "GET", &duong, Some(&a), Value::Null).await;
+    assert_eq!((ma, v["status"].as_str()), (200, Some("in_progress")), "{v}");
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&a), chat.clone()).await.0, 200);
+    assert_eq!(goi(&st, "POST", "/v1/chat/completions", Some(&b), chat).await.0, 200);
+    phim.xong.notify_one();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let (ma, v) = goi(&st, "GET", &duong, Some(&a), Value::Null).await;
+            if ma == 200 && v["status"] == "completed" {
+                break;
+            }
+            assert!(ma == 200 && v["status"] == "in_progress", "{ma} {v}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("video xong");
+    assert_eq!(goi(&st, "POST", "/v1/videos", Some(&a), video).await.0, 200, "xong rồi thì tạo tiếp được");
+}
+
+#[tokio::test]
+async fn video_hong_bao_nguyen_nhan_khong_bao_cho() {
+    let tam = Tam::tao(&[]);
+    let [a, ..] = khoa(&tam);
+    let st = may(&tam, 0);
+    let phim = Arc::new(VideoGia { bat_dau: tokio::sync::Notify::new(), xong: tokio::sync::Notify::new(), hong: true });
+    st.nha_cung_cap.dang_ky(phim);
+    let (ma, v) = goi(&st, "POST", "/v1/videos", Some(&a), json!({"model": "phim/ve", "prompt": "Ô đỏ"})).await;
+    assert_eq!(ma, 200, "{v}");
+    let duong = format!("/v1/videos/{}", v["id"].as_str().expect("mã video"));
+    let mut trang_thai = Value::Null;
+    for _ in 0..200 {
+        let (ma, v) = goi(&st, "GET", &duong, Some(&a), Value::Null).await;
+        assert_eq!(ma, 200, "{v}");
+        if v["status"] == "failed" {
+            trang_thai = v;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(trang_thai["status"], "failed", "{trang_thai}");
+    let (ma, v) = goi(&st, "GET", &format!("{duong}/content"), Some(&a), Value::Null).await;
+    assert_eq!(ma, 409, "{v}");
+    assert_eq!(v["error"]["code"], "video_failed", "{v}");
+    let tin = v["error"]["message"].as_str().expect("nguyên nhân");
+    assert!(tin.contains("Nhà cung cấp không trả về tệp video"), "{tin}");
+    assert!(!tin.contains("completed"), "{tin}");
+}
+
+#[tokio::test]
 async fn dau_vao_sai_het_han_va_khoi_dong_lai() {
     let tam = Tam::tao(&[]);
     let [a, ..] = khoa(&tam);
@@ -217,12 +379,11 @@ async fn dau_vao_sai_het_han_va_khoi_dong_lai() {
         assert_eq!(goi(&st, "POST", "/v1/editable-file-tasks", Some(&a), than.clone()).await.0, 400, "{than}");
     }
     assert_eq!(goi(&st, "GET", "/v1/editable-file-tasks?limit=999", Some(&a), Value::Null).await.0, 400);
-    // Ảnh quá nhiều điểm thì dừng trước khi tách, không giữ chục bản điểm ảnh trong bộ nhớ.
+    // Ảnh quá nhiều điểm bị từ chối ngay khi nhận, trước khi giải mã: không tạo tác vụ nào.
     let to = B64.encode(png(&RgbaImage::from_pixel(4100, 4100, Rgba([9, 9, 9, 255]))));
-    assert_eq!(goi(&st, "POST", "/v1/psd/generations", Some(&a), json!({"base64_images": [to], "client_task_id": "to"})).await.0, 200);
-    let v = cho_xong(&st, &a, "to").await;
-    assert!(v["error"].as_str().is_some_and(|e| e.contains("quá lớn")), "{v}");
-    assert_eq!(goi(&st, "DELETE", "/v1/editable-file-tasks/to", Some(&a), Value::Null).await.0, 200);
+    let (ma, v) = goi(&st, "POST", "/v1/psd/generations", Some(&a), json!({"base64_images": [to], "client_task_id": "to"})).await;
+    assert_eq!((ma, v["error"]["code"].as_str()), (400, Some("image_too_many_pixels")), "{v}");
+    assert_eq!(goi(&st, "GET", "/v1/editable-file-tasks", Some(&a), Value::Null).await.1["items"], json!([]));
 
     let luc = i64::try_from(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("giờ").as_secs()).expect("số");
     let ghi = |c: &str, tao: i64, tt: &str, tep: Value| {

@@ -1815,6 +1815,22 @@ async fn goi_cong_cu_leo_thang_quyen_cung_cua_xac_thuc_nhu_goi_thang() {
 }
 
 #[tokio::test]
+async fn tong_quan_giu_khuon_thanh_cong_va_khong_dem_tai_khoan_vang() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[
+        ("WEB2API_MCP_DANG_NHAP_CHO_PHEP", "tk_vang@mod_c"),
+    ]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-tong-quan").await;
+    let (ma, _, j) = rpc_call(&app, &khoa, "tong_quan", json!({})).await;
+    assert_eq!(ma, StatusCode::OK);
+    assert_eq!(j["result"]["isError"], false);
+    let ra = &j["result"]["structuredContent"];
+    assert_eq!(ra["may_chu"], "ok");
+    assert!(ra.get("loi_nap_snapshot").is_none());
+    assert_eq!(ra["mcp"]["so_tai_khoan_cho_phep_dang_nhap"], 0);
+}
+
+#[tokio::test]
 async fn goi_cong_cu_chiu_chung_gioi_han_toc_do_voi_goi_thang() {
     let tam = ThuMucTam::tao();
     let app = tao_app_mcp(&tam.0, &[NGUONG_TIM_1, ("WEB2API_MCP_TOC_DO_PHUT", "2")]);
@@ -1827,6 +1843,43 @@ async fn goi_cong_cu_chiu_chung_gioi_han_toc_do_voi_goi_thang() {
     assert_eq!(m3, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(j3["loi"], "vuot_toc_do");
     assert!(dau.get(header::RETRY_AFTER).is_some());
+}
+
+fn so_luot_mcp_trong_kho(du_lieu: &Path) -> u64 {
+    let raw = fs::read(du_lieu.join("khoa_khach.json")).unwrap();
+    let kho: Value = serde_json::from_slice(&raw).unwrap();
+    kho["khoa"][0]["so_luot"].as_u64().unwrap()
+}
+
+#[tokio::test]
+async fn ghi_luot_mcp_khi_khach_ngung_goi() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-ghi-dinh-ky").await;
+    for _ in 0..3 {
+        let (ma, _, _) = rpc(&app, Some(&khoa), "tools/list", None).await;
+        assert_eq!(ma, StatusCode::OK);
+    }
+    assert_eq!(so_luot_mcp_trong_kho(&tam.0), 1_u64);
+    tokio::time::timeout(std::time::Duration::from_secs(65), async {
+        while so_luot_mcp_trong_kho(&tam.0) != 3_u64 {
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+    }).await.unwrap();
+}
+
+#[tokio::test]
+async fn ghi_not_luot_mcp_khi_dung_may_chu() {
+    let tam = ThuMucTam::tao();
+    let app = tao_app_mcp(&tam.0, &[]);
+    let khoa = tao_khoa_khach(&app, &["mcp"], "mcp-ghi-khi-dung").await;
+    for _ in 0..3 {
+        let (ma, _, _) = rpc(&app, Some(&khoa), "tools/list", None).await;
+        assert_eq!(ma, StatusCode::OK);
+    }
+    assert_eq!(so_luot_mcp_trong_kho(&tam.0), 1_u64);
+    drop(app);
+    assert_eq!(so_luot_mcp_trong_kho(&tam.0), 3_u64);
 }
 
 #[tokio::test]

@@ -92,7 +92,7 @@ sửa lõi, không dựng lại ảnh, không khởi động lại.
 | Module `youtube` (Máy phát YouTube/Zing chạy thẳng trong web2api, NV277) + khả năng lõi `/m/<id>/api/...` | Có — đường integration `/m/youtube/api/integration/*` (Bearer bằng khoá khách phạm vi module, thiếu → 401, khoá sai phạm vi → 403) + đường luồng mở bằng vé ký `app/url_ky` hạn 3600 giây; rơ-le nối lại tối đa 5 lần từ đúng byte, dừng là dừng hẳn; YouTube/Facebook giải bằng yt-dlp; Zing có tìm kiếm, nhập playlist và giải luồng qua API web có ký; kiểm bằng nguồn giả cục bộ; **chưa kiểm YouTube/Facebook/Zing, loa hay HA thật; chưa đo RSS/kích thước ảnh** | 02/11/2026 |
 | Module `lich-ics` (Đọc lịch ICS, chỉ đọc — chuẩn C2 `thiet_bi`) | Có — đọc nhiều lịch qua link ICS bí mật (Google/Outlook/Nextcloud), công cụ `lich_ics.lich` rủi ro `doc` (sự kiện sắp tới + kiểm tra lịch, gắn `nguon_ngoai`); tôn trọng TZID/DST, RRULE có trần 500 mốc, trần tệp 2 MiB/5000 sự kiện; URL bí mật không vào log (bộ lọc mẫu NV116), tải qua kiểm SSRF của lõi kể cả chuyển hướng; kiểm với máy chủ ICS giả; **chưa kiểm với lịch thật** | 20/10/2026 |
 | Module `mcp-ngoai` (MCP ngoài — công cụ của máy chủ MCP bên thứ ba, chuẩn C2 `thiet_bi`) | Có trên máy chủ bản Rust — mỗi công cụ của máy chủ MCP ngoài thành một thực thể `cong_cu` rủi ro `ghi` trong sổ thiết bị: thực thể mới chờ xác nhận, băm định nghĩa nguyên bản cộng địa chỉ máy chủ nằm trong `tinh_nang` nên đổi một trong hai là duyệt lại; bỏ qua `readOnlyHint`; địa chỉ qua bộ kiểm SSRF (https, không chuyển hướng, ghim IP); đọc cả JSON lẫn SSE, dừng ở đúng câu trả lời; `tools/call` không tự gửi lại; kết quả gắn `nguon_ngoai`. **Mới kiểm với máy chủ MCP giả**, chưa đo với máy chủ thật | 26/12/2026 |
-| Module `tra-cuu` (tìm web, đọc trang, thời tiết, tin tức, chuẩn C2 `thiet_bi`) | Có trên máy chủ bản Rust — bốn thực thể `cong_cu` chỉ đọc, chờ quản trị xác nhận; kết quả gắn `nguon_ngoai`; trang web qua bộ kiểm SSRF ở mỗi chặng chuyển hướng; thời tiết Open-Meteo không cần khoá; bản tin của cơ quan khí tượng; tin từ RSS. **Mới kiểm với máy giả**, chưa đo trên bản chạy thật | 26/12/2026 |
+| Module `tra-cuu` (tìm web, đọc trang, thời tiết, tin tức, chuẩn C2 `thiet_bi`) | Có trên máy chủ bản Rust — các thực thể `cong_cu` chỉ đọc, dùng ngay không đợi xác nhận; kết quả gắn `nguon_ngoai`; trang web qua bộ kiểm SSRF ở mỗi chặng chuyển hướng; thời tiết Open-Meteo không cần khoá; bản tin của cơ quan khí tượng; tin từ RSS. **Mới kiểm với máy giả**, chưa đo trên bản chạy thật | 26/12/2026 |
 | Module `chitieu` (Sổ chi tiêu theo hũ JARS, NV160) | Có — ghi/xem chi tiêu theo kỳ, tự bù hũ vượt theo thứ tự, cổng xác nhận khi vượt tổng ngân sách, cảnh báo ngưỡng, tạm ứng công ty; mỗi danh tính đăng nhập một sổ riêng; port từ c2a; **chưa kiểm với dữ liệu thật** | 20/10/2026 |
 | Module `rclone` (Cầu nối lưu trữ đám mây qua rclone) + dịch vụ `dich-vu/rclone` | Có — liệt kê/đọc/tải về (`liet_ke`, `doc_chu`, `tai_ve`, rủi ro `doc`, mặc định) và tải lên/xoá/chuyển tệp (`gui_len`, `chuyen_tep` rủi ro `ghi`; `xoa` rủi ro `nguy_hiem`) — hành động GHI mặc định TẮT (bật bằng `ghi_bat`), tắt thì báo `chua_bat_ghi` và không gọi mạng; cấu hình rclone ở dịch vụ (0600, API chỉ trả bản đã che), khoá Bearer dịch vụ ≥ 24 ký tự; dịch vụ HTTP nội bộ gọi rclone v1.75.2 trong hộp cát (tập lệnh đóng 16 op, đường cục bộ `resolve()` dưới thư mục làm việc, không bao giờ qua shell, hết giờ 30/600 s, tải lên/xuống ≤ 25 MB, tên tệp hệ thống sinh); địa chỉ dịch vụ kiểm SSRF; kiểm với nhị phân rclone giả + kiểm tĩnh Dockerfile; **chưa kiểm với dịch vụ đám mây thật** (chưa dựng ảnh Docker thật) | 20/10/2026 |
 | Module `hoa-don` (Đối chiếu hoá đơn điện tử với danh mục, NV162) | Có — hai công cụ rủi ro `doc`: `doc_hoa_don` và `doi_chieu_hoa_don`; đọc XML TT78 (tìm thẻ theo tên ở mọi tầng) + văn bản Markdown đã trích từ PDF (điểm nối module `van-phong` NV156), danh mục từ mảng dòng đã đọc hoặc .xlsx base64 đọc bằng zipfile (trần giải nén chống zip bomb, công thức không thực thi); XML chống nổ thực thể (từ chối DOCTYPE/ENTITY, trần kích thước/độ sâu); số tiền là Decimal; port từ c2a `services/hoa_don.py` (d879b03); kiểm với hoá đơn giả đúng khuôn TT78; **chưa kiểm với hoá đơn thật của nhà phát hành** | 20/10/2026 |
@@ -978,7 +978,7 @@ Chuẩn `thiet_bi` hợp nhất việc điều khiển thực thể (đèn, côn
 
 Mỗi thực thể mang định danh `<tien_to>.<tên>`, danh sách tính năng hỗ trợ (`tinh_nang`), và mức rủi ro hiệu lực (`doc`, `ghi`, hoặc `nguy_hiem`). Theo nguyên tắc đóng khi lỗi: nếu module không khai báo hoặc khai báo mức rủi ro không hợp lệ, lõi mặc định coi là `nguy_hiem` (module chủ động khai `doc`/`ghi` để hạ). Các hành động có mức độ nguy hiểm được kiểm soát chặt chẽ: quản trị gọi cần xác nhận (`xac_nhan: true`), trong khi ứng dụng khách (khoá khách có phạm vi `thiet_bi:ghi`) sẽ được đưa vào hàng chờ phê duyệt (`/api/phe-duyet`) để quản trị duyệt trước khi thực thi.
 
-**Cách ly thực thể mới và thay đổi tính năng (SEC-004):** Khi một thực thể mới xuất hiện, thực thể cũ chưa có trong `da_xac_nhan`, hoặc thay đổi danh sách/cấu trúc `tinh_nang` (so sánh qua chuỗi băm SHA-256 `bam_tinh_nang`), lõi tự động nâng mức rủi ro hiệu lực lên `nguy_hiem` cho tới khi quản trị viên xác nhận thực thể qua `POST /api/thiet-bi/{id}/xac-nhan` hoặc đặt lại rủi ro qua `PUT /api/thiet-bi/{id}/rui-ro`. Danh sách thực thể đã xác nhận cùng mã băm được lưu bền vững tại `<WEB2API_DATA>/thiet_bi.json`.
+**Cách ly thực thể mới và thay đổi tính năng (SEC-004):** Khi một thực thể mới xuất hiện, thực thể cũ chưa có trong `da_xac_nhan`, hoặc thay đổi danh sách/cấu trúc `tinh_nang` (so sánh qua chuỗi băm SHA-256 `bam_tinh_nang`), lõi tự động nâng mức rủi ro hiệu lực lên `nguy_hiem` cho tới khi quản trị viên xác nhận thực thể qua `POST /api/thiet-bi/{id}/xac-nhan` hoặc đặt lại rủi ro qua `PUT /api/thiet-bi/{id}/rui-ro`. Danh sách thực thể đã xác nhận cùng mã băm được lưu bền vững tại `<WEB2API_DATA>/thiet_bi.json`. Ngoại lệ (bản Rust): mục module khai `dung_ngay: true` thì không phải chờ xác nhận. Hiện có đèn, quạt, loa, tivi, điều hoà và các công cụ chỉ tra cứu hay tính toán. Lõi bỏ qua lời khai này với mục `nguy_hiem`, mục của bên thứ ba và mục `doc` có việc không phải đọc; mức quản trị đã nâng vẫn giữ.
 
 **Kiểm soát tham số và bảo mật thông tin (SEC-004):**
 - **Lược đồ tham số:** Lõi kiểm tra nghiêm ngặt `tham_so` của hành động trước khi gọi module (`kiem_tra_tham_so`): kiểm tra kiểu, trường bắt buộc, giá trị `minimum`/`maximum`, `enum`, và từ chối trường lạ nếu lược đồ đặt `additionalProperties: false` (trả `400 invalid_request` nếu sai lệch); hàm `_than_json` toàn cục từ chối mọi số NaN và Infinity.
@@ -1692,7 +1692,7 @@ curl -s -H "Authorization: Bearer $K" -H "Content-Type: application/json" \
 - Liên kết báo «Không kết nối được cầu nối» — cầu nối chưa chạy, hoặc web2api trong container đang gọi `127.0.0.1` của chính nó (xem «Cần gì»).
 - `502 upstream_error` — `agy` thoát với mã khác 0, trả JSON hỏng hoặc `status` khác `SUCCESS` — xem nhật ký cầu nối (chỉ ghi số thứ tự tài khoản `accN`).
 - `502 agent_wanted_tool` — `agy` dừng lượt vì muốn dùng công cụ bị từ chối — kiểm `toolPermission: "proceed-in-sandbox"` trong HOME của tài khoản; hỏi lại theo hướng chỉ cần trả lời bằng chữ.
-- `504 timeout` — một lượt `agy` quá `AGY_HAN_GIO_S` (mặc định 90 s); cầu nối đã giết cả nhóm tiến trình.
+- `504 timeout` — một lượt `agy` quá `AGY_HAN_GIO_S` (mặc định 300 s); cầu nối đã giết cả nhóm tiến trình.
 - `503 accounts_busy` — mọi tài khoản còn hạn mức đều đang chạy một lượt khác (mỗi tài khoản một lượt cùng lúc) — thử lại sau `Retry-After`.
 - `429 rate_limit_exceeded` — mọi tài khoản đã cạn hạn mức cho họ model này; `Retry-After` là mốc reset của cửa sổ đang cạn (web2api nghỉ khoá cầu nối tối đa 10 phút rồi thử lại).
 - `400 context_length_exceeded` — hội thoại ghép vượt 120 KiB (giới hạn một tham số dòng lệnh của Linux).
@@ -2715,6 +2715,12 @@ thiết bị, không trò chuyện).
 - Trên máy chủ bản Rust, token nên là của tài khoản quản trị Home Assistant: `/api/template` chỉ trả lời quản trị, thiếu nó thì không
   có tên khu vực và mọi công tắc (`switch`) đều phải duyệt.
 
+**Lộ diện (bản Rust).** Trợ lý chỉ đếm, liệt kê và làm nhanh các mục lộ diện; mọi loại đều theo luật này. Mục lộ diện khi: quản trị đặt
+trong w2a (`PUT /api/thiet-bi/{id}/lo-dien`), không đặt thì theo danh sách «Expose» của Home Assistant (đọc qua `/api/websocket`, 10 phút
+một lần, token phải của tài khoản quản trị), không đọc được hoặc nguồn khác không khai thì theo loại, giống mặc định của Home Assistant.
+Mục không lộ diện vẫn dùng được khi gọi đủ tên, khi hỏi riêng một khu chỉ có nó, hoặc khi loại đó chưa lộ mục nào (pin, điện năng). Đây
+là chuyện gọn hay rối, không phải phân quyền. Trang thiết bị và bước xác nhận vẫn thấy đủ mọi mục.
+
 **Mức rủi ro (bản Rust).** Khoá, báo động, van, bình nóng lạnh, cửa cuốn, cổng: nguy hiểm. Công tắc, đèn, loa nằm **chung một máy** với
 camera, báo động, khoá, bình nóng lạnh hay van trong Home Assistant (tắt ghi hình, tắt phát hiện chuyển động…): cũng nguy hiểm. Nút, ô
 số, ô chọn, ô chữ (`button`, `number`, `select`, `text`) chỉ đọc cho tới khi quản trị ghi miền đó vào `nhom_duoc_dieu_khien`, và khi đó
@@ -2726,7 +2732,7 @@ quạt, chế độ và mức quạt của máy lạnh, vị trí rèm, danh sá
 Mỗi việc khai `sau_khi_lam` (trạng thái phải thế nào sau khi làm, độ lệch vẫn coi là đúng) và `trang_thai` có thêm `nhiet_do_dat`,
 `do_sang`, `nhiet_do_mau`, `toc_do`, `am_luong`, `vi_tri`, `muc_quat` khi thiết bị có, để so với điều vừa yêu cầu. Không khai với màu đèn,
 tốc độ quạt, nhấn nút, kích hoạt cảnh: thiết bị tự làm tròn hoặc không báo lại. Lời khai đổi nên nâng cấp lên bản này thì thiết bị Home
-Assistant đã xác nhận sẽ chờ quản trị xác nhận lại một lần.
+Assistant đã xác nhận sẽ chờ quản trị xác nhận lại một lần, trừ đèn, quạt, loa, tivi và điều hoà (dùng ngay).
 
 ### Module zte-e2633 — ZTE E2633 (máy mạng WiFi, chỉ đọc)
 
@@ -3577,7 +3583,7 @@ Nhắc lặp hằng ngày hoặc theo thứ có thể đặt `bo_qua_le` khi ng�
 lệnh: `{"nhiet_do_dat": {"tham_so": "muc", "sai": 0.5, "ten": "nhiệt độ"}}` (tên trường là trường của `trang_thai()`). Trợ lý đọc lại rồi
 nói đúng một trong: đã đổi, vốn đã như vậy, chưa xác nhận được, không làm được. Không khai thì chỉ biết trạng thái có đổi hay không.
 
-**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `module_nguoi_nha`, `tu_hoc`, `nhac_truoc_phut`.
+**Cấu hình** (đều bỏ trống được): `model`, `loi_dan`, `loi_dan_chu` (chỉ khi chủ nhà nhắn), `module_nguoi_nha`, `tu_hoc`, `nhac_truoc_phut`.
 
 **Thực thể** (chỉ quản trị): `tro_ly.hoi_dap` có `hoi {cau}` để hỏi thử ngay trên web, `cham {ma, ket_qua: dung|sai, ghi_chu?}`,
 `day_ky_nang {ten, khi_nao, noi_dung, chi_chu_nha?}`, `xoa_ky_nang {ten}` và `xoa_tri_nho {nguoi?}`;
@@ -4168,6 +4174,7 @@ SHA; hạng là lời khai của tác giả).
   (chỉ khi người dùng dán link ghim Maps rút gọn: giải chuyển hướng, đích cuối phải
   vẫn là máy chủ Google). Khớp `tai_nguyen.mang_ra` trong manifest.
 - RAM/đĩa thêm: chưa đo (ghi «chưa đo»).
+- Máy tính (`tienich.may_tinh`, mức đọc): `tinh` tính biểu thức số, `tra_no` trả nợ góp đều hằng tháng, `tich_luy` tích luỹ lãi kép; tính thuần trong máy, không mạng và không phụ thuộc `bat_tim_duong`.
 
 **Cách cài.**
 
@@ -5165,6 +5172,7 @@ Web2api cung cấp API xuất và nhập toàn bộ cấu hình hệ thống tro
    - Thân JSON: `{"mat_khau": "<≥ 12 ký tự> | null", "kem_phien": false}` — `kem_phien` chỉ nhận `true`/`false` thật (chuỗi `"false"` → `400`).
    - Định dạng: tar KHÔNG nén chứa `manifest.json` (phiên bản, ngày tạo, danh sách tệp kèm sha256 và kích thước, danh sách module git id + sha_commit) rồi các tệp.
    - Có `mat_khau`: toàn bộ tệp tar được mã hoá bằng AES-256-GCM với khoá dẫn xuất từ mật khẩu bằng scrypt (N=2^15, r=8, p=1; muối 16 byte, nonce 12 byte, tham số scrypt ở đầu tệp, AEAD dùng đầu tệp làm Associated Data).
+   - `"day_du": true` (máy chủ Rust, bắt buộc kèm `mat_khau`, thiếu thì `400 can_mat_khau`): gói đời 2 chứa MỌI kho dữ liệu, gồm tài khoản người dùng, quyền, vai, thiết bị và sổ chi tiêu; không chứa phiên web, nhật ký, tệp sinh ra, mã module. Mục nào không vào thì ghi lý do ở `bo_qua` trong `thong_tin.json`. Tổng ≤ 512 MiB. Gói này CHƯA khôi phục được qua `POST /api/khoi-phuc`. Các giới hạn 1 MiB, 2 MiB, 256 tệp bên dưới chỉ áp cho gói thường.
    - Không có `mat_khau`: bản sao lưu KHÔNG chứa thư mục `bi_mat/` lẫn phiên tài khoản (manifest nêu rõ «đã bỏ bí mật vì không có mật khẩu»).
    - Phiên tài khoản (`bi_mat/phien/`): mặc định tắt; chỉ đưa vào khi quản trị đặt rõ `kem_phien=true` và có mật khẩu.
    - Giới hạn (CÙNG trần với khôi phục — ứng dụng không tạo bản mà chính nó sẽ từ chối): mỗi tệp ≤ 1 MiB, tổng ≤ 2 MiB, ≤ 256 tệp; vượt → `400 sao_luu_qua_lon`.
@@ -5396,6 +5404,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `POST /api/thiet-bi/su-kien` | Có | Phát sự kiện thiết bị mới |
 | `GET /api/thiet-bi/{id}` | Có | Chi tiết và trạng thái của một thực thể thiết bị |
 | `PUT /api/thiet-bi/{id}/rui-ro` | Có | Quản trị đặt ghi đè mức rủi ro hiệu lực (`doc`, `ghi`, `nguy_hiem`) cho thực thể (đồng thời xác nhận băm tính năng) |
+| `PUT /api/thiet-bi/{id}/lo-dien` | Có (quản trị) | Cho trợ lý tính (`{"lo_dien": true}`) hay thôi tính (`false`) một mục là đồ trong nhà; `null` là theo lại nguồn. Chỉ ở bản Rust |
 | `POST /api/thiet-bi/{id}/xac-nhan` | Có (quản trị) | Quản trị xác nhận băm tính năng của thực thể mới hoặc vừa đổi tính năng, đưa rủi ro về mức tự nhiên |
 | `POST /api/thiet-bi/{id}/hanh-dong` | Có | Thực hiện hành động trên thực thể (rủi ro nguy hiểm yêu cầu xác nhận hoặc đưa vào hàng chờ) |
 | `GET /api/so-thiet-bi` | Có | Danh sách thiết bị mạng trong sổ, lọc `trang_thai` (`quen`\|`la`\|`bo_qua`), tìm kiếm `q`, tối đa 500 dòng |
@@ -5410,6 +5419,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/kenh-vao/nguoi` | Có | Danh sách người trong sổ phân quyền kênh vào |
 | `PUT /api/kenh-vao/nguoi` | Có | Thêm hoặc sửa vai trò của một người trong sổ phân quyền (`module`, `nguoi_id`, `vai`, `ten`) |
 | `DELETE /api/kenh-vao/nguoi/{module}/{nguoi_id}` | Có | Xoá một người khỏi sổ phân quyền kênh vào |
+| `GET /api/quyen/bang` | Có | Mọi ô quyền cấp được: các tab của lõi và một ô `module.<id>` cho mỗi module chưa thuộc tab nào |
 | `GET /api/kenh-vao/la` | Có | Danh sách người lạ gần đây nhắn tin tới bot |
 | `GET /api/kenh-vao/lenh` | Có | Danh sách các lệnh đã đăng ký trong lõi kèm vai tối thiểu |
 | `GET /api/kenh-vao/trang-thai` | Có | Thống kê số liệu kênh vào: `nhan`, `trung`, `vuot_han`, `tu_choi`, `lenh_chay`, `loi_kho` |
@@ -5426,7 +5436,7 @@ Cột «Khoá» cho biết có cần `Authorization: Bearer <khoá quản trị>
 | `GET /api/combo/trang-thai` | Có | Từng (combo, bước): module phân giải được (`dung_duoc`, `ly_do`), cầu chì theo nhóm việc (`cau_chi`), hạ bậc (`ha_bac`), số phiên dính |
 | `GET /api/combo/vi-tri` | Có | Các vị trí của combo code: tên, làm gì, nên chọn model nào, bỏ trống thì sao, mũi tên (máy chủ Rust) |
 | `GET /api/ky-nang` | Có | Kho kỹ năng: tên, mô tả, bật hay tắt, cỡ (máy chủ Rust) |
-| `GET`, `PUT`, `DELETE /api/ky-nang/{ten}` | Có | Xem, lưu (`noi_dung` là SKILL.md, `bat`), xoá một kỹ năng. Nội dung đổi thì tự tắt cho tới khi bật lại (máy chủ Rust) |
+| `GET`, `PUT`, `DELETE /api/ky-nang/{ten}` | Có | Xem, lưu (`noi_dung` là SKILL.md, `bat`; sửa kỹ năng đã có thì kèm `sha256_cu` là `sha256` của bản vừa đọc, lệch thì 409), xoá một kỹ năng. Nội dung đổi thì tự tắt cho tới khi bật lại (máy chủ Rust) |
 | `POST /api/ky-nang/tu-lien-ket` | Có | Tải SKILL.md từ liên kết GitHub công khai (`lien_ket`: tệp hoặc thư mục kỹ năng) để xem trước, tối đa 64 KB; không lưu, không bật. Muốn dùng thì gửi `noi_dung` qua `PUT /api/ky-nang/{ten}` (máy chủ Rust) |
 | `GET /api/combo/goi-y` | Có | Gợi ý bước combo mặc định theo thứ tự chủ máy: Codex trước → web sau (cùng nhóm), nhóm theo `nhom.id` trong manifest; trả `goi_y`, `bo_qua`, `nguyen_tac` |
 | `GET /api/combo/{ten}` | Có | Một combo theo tên; tên sai mẫu → `400`, không có → `404` |

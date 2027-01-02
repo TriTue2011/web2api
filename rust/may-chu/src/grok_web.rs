@@ -336,6 +336,7 @@ fn loi_400(tin: &str) -> LoiApi {
 struct AnhDangVe {
     xong: bool,
     kiem_duyet: bool,
+    hong: bool,
     du_lieu: Vec<u8>,
 }
 
@@ -357,10 +358,18 @@ async fn ve(mut ws: Ws, yc: &YeuCau, net: bool, han_du_lieu: Duration) -> Result
     let mut han = dau + han_du_lieu;
     loop {
         let han_doc = han.min(tran);
+        // Chưa biết hết mã ảnh: ảnh hỏng có thể là ảnh thừa đến trước ảnh khách cần.
+        let loi_cuoi = |e: Hong| {
+            if ds.iter().any(|(_, a)| a.hong && a.xong && !a.kiem_duyet) {
+                Hong::DaGui(Box::new(tu_ma_nguon("invalid_upstream_image")))
+            } else {
+                e.sau_khi_gui()
+            }
+        };
         if Instant::now() >= han_doc {
-            return Err(Hong::HetGio.sau_khi_gui());
+            return Err(loi_cuoi(Hong::HetGio));
         }
-        let v = ws.nhan(han_doc).await.map_err(Hong::sau_khi_gui)?;
+        let v = ws.nhan(han_doc).await.map_err(loi_cuoi)?;
         let loai = v["type"].as_str().unwrap_or("");
         if loai == "error" {
             return Err(tu_ma_nguon(v["err_code"].as_str().unwrap_or("error")));
@@ -373,16 +382,17 @@ async fn ve(mut ws: Ws, yc: &YeuCau, net: bool, han_du_lieu: Duration) -> Result
             ds.len() - 1
         });
         let a = &mut ds[vi_tri].1;
-        let cu = (a.xong, a.kiem_duyet, a.du_lieu.len());
+        let cu = (a.xong, a.kiem_duyet, a.hong, a.du_lieu.len());
         // Dưới 100 % là ảnh nháp.
         if loai == "image" && v["percentage_complete"].as_f64().is_none_or(|p| p >= 100.0) {
             let b = v["blob"].as_str().unwrap_or("");
             a.du_lieu = B64.decode(b.rsplit(',').next().unwrap_or("")).unwrap_or_default();
+            a.hong = a.du_lieu.is_empty();
         } else if loai == "json" && v["current_status"] == "completed" {
             a.xong = true;
             a.kiem_duyet = v["moderated"] == true;
         }
-        if co_san.is_none() || cu != (a.xong, a.kiem_duyet, a.du_lieu.len()) {
+        if co_san.is_none() || cu != (a.xong, a.kiem_duyet, a.hong, a.du_lieu.len()) {
             han = Instant::now() + han_du_lieu;
         }
         let xong: Vec<&AnhDangVe> = ds.iter().map(|(_, a)| a).filter(|a| a.xong && (a.kiem_duyet || !a.du_lieu.is_empty())).collect();
@@ -427,7 +437,7 @@ fn duong_chat(nguoi: &str) -> String {
     if nguoi.is_empty() { "/ws/mgw/".into() } else { format!("/ws/mgw/?uid={nguoi}") }
 }
 
-type LuotThu<'a, T> = Pin<Box<dyn Future<Output = Result<T, Hong>> + Send + 'a>>;
+type LuotThu<'a, T, E = Hong> = Pin<Box<dyn Future<Output = Result<T, E>> + Send + 'a>>;
 
 pub struct GrokWeb {
     cho_phep_loopback: bool,
@@ -553,13 +563,14 @@ impl GrokWeb {
     }
 
     /// Chạy `viec` với từng tài khoản tới khi có tài khoản làm được. Lỗi không thuộc về tài khoản thì thử thêm đúng một tài khoản.
-    async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(TaiKhoan) -> LuotThu<'a, Option<T>> + Send + Sync) -> Result<T, LoiApi> {
+    async fn xoay<'a, T>(&self, kn: &str, viec: impl Fn(TaiKhoan) -> LuotThu<'a, Option<T>, (Hong, String)> + Send + Sync) -> Result<T, LoiApi> {
         let mut loi_cuoi = None;
         let mut da_loi_may_chu = false;
         for email in self.ung_vien(kn) {
             let Some(tk) = self.tai_khoan_duoc_dung(&email) else { continue };
             crate::luong_dung::bao_phuc_vu(&email);
-            let e = match viec(tk).await {
+            // Lỗi đi cùng cookie thực sự dùng ở lần kết nối thất bại.
+            let (e, cookie_cu) = match viec(tk).await {
                 Ok(Some(v)) => return Ok(v),
                 Ok(None) => continue,
                 Err(e) => e,
@@ -567,7 +578,14 @@ impl GrokWeb {
             tracing::warn!(module = ID, tinh_nang = kn, loi = ?e, "tài khoản không làm được lượt này");
             let (loi, ly_do) = phan_loai(&e);
             if let Some(l) = ly_do {
-                self.khoa_tt().be.bao_loi(&email, l, kn, None, bay_gio());
+                // Cookie vừa được thay (đăng nhập lại) thì lỗi của phiên cũ không ghi đè trạng thái mới.
+                let mut tt = self.khoa_tt();
+                if !tt.ds.iter().any(|t| t.email == email && t.cookie == cookie_cu) {
+                    loi_cuoi = Some(loi);
+                    continue;
+                }
+                tt.be.bao_loi(&email, l, kn, None, bay_gio());
+                drop(tt);
                 loi_cuoi = Some(if loi.ma == 503 { self.loi_het_tai_khoan(kn) } else { loi });
                 continue;
             }
@@ -602,11 +620,12 @@ impl GrokWeb {
                         if tk.nguoi.is_empty() || self.khoa_tt().be.dang_tam_dung(&tk.email) {
                             return Ok(None);
                         }
-                        let ws = Ws::mo(&self.goc, self.cho_phep_loopback, &duong_chat(&tk.nguoi), &tk.cookie).await?;
+                        let ws = Ws::mo(&self.goc, self.cho_phep_loopback, &duong_chat(&tk.nguoi), &tk.cookie)
+                            .await.map_err(|e| (e, tk.cookie.clone()))?;
                         if self.khoa_tt().be.dang_tam_dung(&tk.email) {
                             return Ok(None);
                         }
-                        Luot::bat_dau(ws, cd, loi_nhan, self.han_du_lieu).await.map(Some)
+                        Luot::bat_dau(ws, cd, loi_nhan, self.han_du_lieu).await.map(Some).map_err(|e| (e, tk.cookie))
                     })
                 })
                 .await;
@@ -633,13 +652,14 @@ impl GrokWeb {
                     // Mỗi lần mở kết nối, kể cả lần vẽ bản thường, đều đọc lại trạng thái và cookie.
                     for net in [true, false] {
                         let Some(hien_tai) = self.tai_khoan_duoc_dung(&tk.email) else { return Ok(None) };
-                        let ws = Ws::mo(&self.goc, self.cho_phep_loopback, "/ws/imagine/listen", &hien_tai.cookie).await?;
+                        let ws = Ws::mo(&self.goc, self.cho_phep_loopback, "/ws/imagine/listen", &hien_tai.cookie)
+                            .await.map_err(|e| (e, hien_tai.cookie.clone()))?;
                         if self.khoa_tt().be.dang_tam_dung(&tk.email) {
                             return Ok(None);
                         }
                         match ve(ws, yc, net, self.han_du_lieu).await {
                             Err(Hong::HetLuot) if net => continue,
-                            kq => return kq.map(Some),
+                            kq => return kq.map(Some).map_err(|e| (e, hien_tai.cookie)),
                         }
                     }
                     Ok(None)
@@ -681,10 +701,15 @@ impl NhaCungCapChat for GrokWeb {
 
     /// Danh sách model của grok.com nằm sau Cloudflare nên không hỏi được: chỉ khai những tên tài khoản miễn phí dùng được.
     fn danh_sach_models(&self) -> Vec<ThongTinModel> {
-        if self.khoa_tt().ds.is_empty() {
+        let tt = self.khoa_tt();
+        if tt.ds.is_empty() {
             return Vec::new();
         }
-        let m = |id: &str, nhan: &str, kn: &str| ThongTinModel { id: id.into(), nhan: Some(nhan.into()), kha_nang: vec![kn.into()] };
+        let m = |id: &str, nhan: &str, kn: &str| ThongTinModel { id: id.into(), nhan: Some(nhan.into()), kha_nang: vec![kn.into()], muc: vec![] };
+        // Phiên thiếu mã người dùng chỉ vẽ được: không công bố model chat sẽ luôn trả 503.
+        if tt.ds.iter().all(|t| t.nguoi.is_empty()) {
+            return vec![m("grok/imagine", "Grok Imagine", ANH)];
+        }
         vec![m("grok/auto", "Grok", "chat"), m("grok/fast", "Grok (nhanh)", "chat"), m("grok/imagine", "Grok Imagine", ANH)]
     }
 

@@ -21,6 +21,10 @@ const T_SAI: &str = "token-gia-sai-000000003";
 // Hai token mà lúc cài (kiểm bằng câu «xin chào») còn dùng được, sau đó máy giả trả 403 trơn như lớp chặn mạng.
 const T_CHAN_A: &str = "token-gia-chan-a-0000005";
 const T_CHAN_B: &str = "token-gia-chan-b-0000006";
+// Lúc kiểm khi cài còn đọc được, sau đó Viettel trả trang HTML bảo trì với HTTP 200.
+const T_BAO_TRI: &str = "token-gia-bao-tri-000007";
+// Luôn trả HTTP 200 với thân rỗng, kể cả lúc kiểm khi cài.
+const T_RONG: &str = "token-gia-than-rong-00008";
 const HUB: &str = "khoa-gia-model-hub-0001";
 const HUB_B: &str = "khoa-gia-model-hub-0002";
 const ANH: &str = "data:image/png;base64,iVBORw0KGgoH";
@@ -33,6 +37,18 @@ fn js(ma: u16, v: Value) -> Response {
 
 fn tieng(chu: &'static str) -> Response {
     ([("content-type", "audio/mpeg")], chu).into_response()
+}
+
+/// Một khung MP3 hợp lệ đủ dữ liệu (MPEG 2.5 Layer III, 8 kbps, 8000 Hz, dài 72 byte) chứa chữ nhận diện.
+fn khung_mp3(chu: &str) -> Vec<u8> {
+    let mut ra = [b"\xff\xe3\x18\0".as_slice(), chu.as_bytes()].concat();
+    ra.resize(72, 0);
+    ra
+}
+
+/// Tiếng của gói Trải nghiệm: khung MP3 hợp lệ để qua phép xác thực dạng âm thanh.
+fn tieng_mp3(chu: &'static str) -> Response {
+    ([("content-type", "audio/mpeg")], khung_mp3(chu)).into_response()
 }
 
 fn tra(duong: &str, khoa: &str, than: &str) -> Response {
@@ -63,6 +79,15 @@ fn tra(duong: &str, khoa: &str, than: &str) -> Response {
             // Model Hub thật trả 500 khi thiếu giọng.
             "/audio/speech" if v["voice"].is_null() => js(500, json!({"error": {"message": "voice"}})),
             "/audio/speech" => tieng("HUB"),
+            "/audio/transcriptions" if than.contains("HUB-HET-429") => {
+                let mut r = js(429, json!({"error": {"message": "Hết lượt ở Hub", "code": "rate_limit_exceeded"}}));
+                r.headers_mut().insert("retry-after", "900".parse().expect("tiêu đề"));
+                r
+            }
+            // Yêu cầu srt thì Hub trả phụ đề SRT thật, không trả JSON thay thế.
+            "/audio/transcriptions" if than.contains("srt") => {
+                ([("content-type", "text/plain; charset=utf-8")], "1\n00:00:00,000 --> 00:00:01,000\ntừ hub\n").into_response()
+            }
             "/audio/transcriptions" => js(200, json!({"text": "từ hub"})),
             "/chat/completions" => js(200, json!({"id": "x", "object": "chat.completion", "choices": [{"index": 0, "message": {"role": "assistant", "content": "chào"}, "finish_reason": "stop"}]})),
             "/ocr" => js(200, json!({"pages": [{"markdown": "Biển số: 30A"}, {"markdown": "trang 2"}]})),
@@ -78,7 +103,12 @@ fn tra(duong: &str, khoa: &str, than: &str) -> Response {
         }
         // Lúc cài token này còn lượt, sau đó mới hết.
         "/tts/speech_synthesis" if het && !than.contains("xin chào") => js(429, json!({"code": 429, "vi_message": "Hết lượt"})),
-        "/tts/speech_synthesis" => tieng("TRAI-NGHIEM"),
+        "/tts/speech_synthesis" if than.contains(T_BAO_TRI) && !than.contains("xin chào") => {
+            ([("content-type", "text/html")], "<html><body>Bảo trì hệ thống</body></html>").into_response()
+        }
+        "/tts/speech_synthesis" if than.contains(T_RONG) => tieng(""),
+        "/tts/speech_synthesis" => tieng_mp3("TRAI-NGHIEM"),
+        "/asr/recognize" if than.contains("NGHE-HET-429") => js(429, json!({"code": 429, "message": "Hết lượt"})),
         "/asr/recognize" if het => js(402, json!({"message": "Hết lượt"})),
         "/asr/recognize" => js(200, json!({"code": 200, "message": "SUCCESS", "response": {"result": [{"transcript": "xin"}, {"transcript": "chào"}]}})),
         "/plate/detect_plate" => js(200, json!({"confident": 0.98, "number": "30A-000.00"})),
@@ -136,6 +166,15 @@ async fn doc(st: &AppState, them: Value) -> (u16, String, String) {
     tho(st, "/v1/audio/speech", "application/json", KHOA_QT, v.to_string().into_bytes()).await
 }
 
+/// Đọc mặc định, giữ nguyên thân byte để so toàn bộ tiếng trả về.
+async fn doc_bytes(st: &AppState) -> (u16, String, Vec<u8>) {
+    let v = json!({"model": "viettel-ai/vai-tts", "input": "chào cả nhà", "voice": "alloy"});
+    let r = phan_hoi(st, "/v1/audio/speech", "application/json", KHOA_QT, v.to_string().into_bytes()).await;
+    let ma = r.status().as_u16();
+    let kieu = r.headers().get("content-type").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+    (ma, kieu, to_bytes(r.into_body(), 4 << 20).await.expect("thân").to_vec())
+}
+
 async fn doc_co_tieu_de(st: &AppState, chu: &str) -> Response {
     let v = json!({"model": "viettel-ai/vai-tts", "input": chu});
     phan_hoi(st, "/v1/audio/speech", "application/json", KHOA_QT, v.to_string().into_bytes()).await
@@ -155,7 +194,7 @@ async fn khoa_429_hen_theo_so_nghi_cua_viec() {
     for (da_dung, chu, han) in [
         (true, "hết lượt", 10),
         (true, "hẹn dài", 600),
-        (false, "hết lượt", 86400),
+        (false, "hết lượt", 10),
     ] {
         let tam = Tam::tao(&["viettel-ai"]);
         let st = tam.trang_thai();
@@ -249,9 +288,13 @@ async fn hub_429_chi_doi_hen_khi_token_het_nghi_som_hon() {
     }
 }
 
+fn than_nghe(dinh_dang: Option<&str>, noi_dung: &str) -> Vec<u8> {
+    let dang = dinh_dang.map_or(String::new(), |d| format!("--R\r\nContent-Disposition: form-data; name=\"response_format\"\r\n\r\n{d}\r\n"));
+    format!("--R\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nviettel-ai/vai-stt\r\n{dang}--R\r\nContent-Disposition: form-data; name=\"file\"; filename=\"ghi-am-rieng.wav\"\r\nContent-Type: audio/wav\r\n\r\n{noi_dung}\r\n--R--\r\n").into_bytes()
+}
+
 async fn nghe(st: &AppState, khoa: &str) -> (u16, String, String) {
-    let than = "--R\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\nviettel-ai/vai-stt\r\n--R\r\nContent-Disposition: form-data; name=\"file\"; filename=\"ghi-am-rieng.wav\"\r\nContent-Type: audio/wav\r\n\r\nRIFF\r\n--R--\r\n";
-    tho(st, "/v1/audio/transcriptions", "multipart/form-data; boundary=R", khoa, than.as_bytes().to_vec()).await
+    tho(st, "/v1/audio/transcriptions", "multipart/form-data; boundary=R", khoa, than_nghe(None, "RIFF")).await
 }
 
 fn hoi(model: &str, anh: bool) -> Value {
@@ -276,7 +319,9 @@ async fn goi_trai_nghiem_truoc_roi_model_hub() {
 
     // Token hết lượt nhường token kế và nghỉ; giọng lạ của khách chuẩn OpenAI đổi về giọng có thật.
     for _ in 0..2 {
-        assert_eq!(doc(&st, Value::Null).await, (200, "audio/mpeg".into(), "TRAI-NGHIEM".into()));
+        let (ma, kieu, than) = doc_bytes(&st).await;
+        assert_eq!((ma, kieu), (200, "audio/mpeg".into()));
+        assert_eq!(than, khung_mp3("TRAI-NGHIEM"));
     }
     let gui: Vec<Value> = da_goi(&so, "/tts/speech_synthesis").iter().skip(3).map(|t| serde_json::from_str(t).expect("JSON")).collect();
     assert_eq!(gui.iter().map(|v| v["token"].as_str().unwrap_or("")).collect::<Vec<_>>(), [T_HET, T_TOT, T_TOT]);
@@ -353,6 +398,33 @@ async fn chi_co_mot_nguon() {
     assert!(ma == 501 && v.to_string().contains("Trải nghiệm"), "{ma} {v}");
 }
 
+#[tokio::test]
+async fn toc_do_ngoai_khoang_goi_trai_nghiem_sang_model_hub_khong_kep() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB], "token_trai_nghiem": [T_TOT]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    assert_eq!(doc(&st, json!({"speed": 1.5})).await.2, "HUB");
+    assert_eq!(da_goi(&so, "/tts/speech_synthesis").len(), truoc, "không gọi gói Trải nghiệm với tốc độ đã bị kẹp");
+    // Trong khoảng thì vẫn dùng gói Trải nghiệm trước như cũ.
+    assert_eq!(doc(&st, json!({"speed": 1.2})).await.0, 200);
+    assert_eq!(da_goi(&so, "/tts/speech_synthesis").len(), truoc + 1);
+}
+
+#[tokio::test]
+async fn toc_do_ngoai_khoang_khong_co_model_hub_thi_bao_ro() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_TOT]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    let (ma, _, than) = doc(&st, json!({"speed": 1.5})).await;
+    assert_eq!(ma, 400, "{than}");
+    assert!(than.contains("unsupported_speed"), "{than}");
+    assert_eq!(da_goi(&so, "/tts/speech_synthesis").len(), truoc);
+}
+
 /// Token đã gọi (theo thứ tự) cho việc đọc, bỏ `bo_qua` lượt đầu (các lượt kiểm khi cài).
 fn token_da_goi_doc(so: &So, bo_qua: usize) -> Vec<String> {
     da_goi(so, "/tts/speech_synthesis")
@@ -370,7 +442,9 @@ async fn token_403_tron_chi_nghi_khi_token_sau_doc_duoc() {
     assert_eq!(cai(&st, &goc, json!({"token_trai_nghiem": [T_CHAN_A, T_TOT]})).await.0, 200);
     let truoc = da_goi(&so, "/tts/speech_synthesis").len();
     for _ in 0..2 {
-        assert_eq!(doc(&st, Value::Null).await, (200, "audio/mpeg".into(), "TRAI-NGHIEM".into()));
+        let (ma, kieu, than) = doc_bytes(&st).await;
+        assert_eq!((ma, kieu), (200, "audio/mpeg".into()));
+        assert_eq!(than, khung_mp3("TRAI-NGHIEM"));
     }
     // Lượt 1: A bị 403 rồi T_TOT đọc được ⇒ lúc đó mới cho A nghỉ; lượt 2 không gọi A nữa.
     assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_TOT, T_TOT]);
@@ -404,4 +478,53 @@ async fn token_403_roi_token_sau_het_luot_thi_token_403_khong_bi_ghi() {
     assert_eq!(doc(&st, Value::Null).await.0, 502);
     // T_HET (429) nghỉ ngay; T_CHAN_A chưa có bằng chứng nên lượt 2 vẫn được thử lại.
     assert_eq!(token_da_goi_doc(&so, truoc), [T_CHAN_A, T_HET, T_CHAN_A]);
+}
+
+#[tokio::test]
+async fn html_bao_tri_khong_coi_la_tieng_va_token_than_rong_khong_duoc_giu() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    // Token thân rỗng lúc kiểm khi cài: báo không dùng được và không giữ lại.
+    let (ma, v) = cai(&st, &goc, json!({"api_keys": [HUB], "token_trai_nghiem": [T_RONG]})).await;
+    let ok: Vec<bool> = v["ket_qua_tung_khoa"].as_array().into_iter().flatten().map(|k| k["ok"] == true).collect();
+    assert_eq!((ma, ok), (200, vec![true, false]), "{v}");
+    assert!(!tam.doc("bi_mat/viettel-ai.json").contains(T_RONG), "token thân rỗng không được giữ");
+
+    // Gói trả trang HTML bảo trì với HTTP 200: không trả HTML như audio/mpeg, sang Model Hub.
+    assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB], "token_trai_nghiem": [T_BAO_TRI]})).await.0, 200);
+    let truoc = da_goi(&so, "/tts/speech_synthesis").len();
+    assert_eq!(doc(&st, Value::Null).await.2, "HUB");
+    assert!(da_goi(&so, "/tts/speech_synthesis").len() > truoc, "phải thử gói Trải nghiệm trước");
+}
+
+#[tokio::test]
+async fn nghe_dinh_dang_srt_sang_model_hub_khong_tra_json_thay_the() {
+    let (goc, so) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB], "token_trai_nghiem": [T_TOT]})).await.0, 200);
+    let (ma, kieu, chu) = tho(&st, "/v1/audio/transcriptions", "multipart/form-data; boundary=R", KHOA_QT, than_nghe(Some("srt"), "RIFF")).await;
+    assert_eq!(ma, 200, "{chu}");
+    assert!(kieu.starts_with("text/plain"), "srt không phải JSON, nhận content-type {kieu}: {chu}");
+    assert_eq!(chu, "1\n00:00:00,000 --> 00:00:01,000\ntừ hub\n", "srt phải là phụ đề của Model Hub nguyên văn");
+    assert!(da_goi(&so, "/asr/recognize").is_empty(), "gói Trải nghiệm không được nhận yêu cầu srt");
+    // Định dạng thường vẫn dùng gói Trải nghiệm trước.
+    let (ma, _, chu) = nghe(&st, KHOA_QT).await;
+    assert_eq!((ma, serde_json::from_str::<Value>(&chu).expect("JSON")), (200, json!({"text": "xin chào"})));
+}
+
+#[tokio::test]
+async fn nghe_srt_khong_hen_theo_token_trai_nghiem_dang_nghi() {
+    let (goc, _) = may().await;
+    let tam = Tam::tao(&["viettel-ai"]);
+    let st = tam.trang_thai();
+    assert_eq!(cai(&st, &goc, json!({"api_keys": [HUB], "token_trai_nghiem": [T_TOT]})).await.0, 200);
+    // Token vừa hết lượt nhận dạng (429, nghỉ 60 s); Model Hub vẫn nghe được định dạng thường.
+    let (ma, _, chu) = tho(&st, "/v1/audio/transcriptions", "multipart/form-data; boundary=R", KHOA_QT, than_nghe(None, "NGHE-HET-429")).await;
+    assert_eq!(ma, 200, "{chu}");
+    // srt chỉ Model Hub phục vụ được: Hub hẹn dài thì giữ nguyên lời hẹn của Hub (trần 600 s),
+    // không rút ngắn theo token Trải nghiệm sắp hết nghỉ.
+    let r = phan_hoi(&st, "/v1/audio/transcriptions", "multipart/form-data; boundary=R", KHOA_QT, than_nghe(Some("srt"), "HUB-HET-429")).await;
+    kiem_hen(&r, 600);
 }

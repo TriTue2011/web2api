@@ -133,7 +133,8 @@ impl CauHinhAgy {
             bin,
             homes,
             toi_da_dong_thoi: so("AGY_TOI_DA_DONG_THOI", 4).max(1) as usize,
-            han_gio_s: so("AGY_HAN_GIO_S", 90).max(1),
+            // Đo 28/12: model mức «high» nghĩ im quá 90 giây với đề trên 70 KB, hạn cũ giết oan lượt đang chạy.
+            han_gio_s: so("AGY_HAN_GIO_S", 300).max(1),
             han_them_s: 5,
             cho_tai_khoan_s: so("AGY_CHO_TAI_KHOAN_S", 20),
             prompt_toi_da: (so("AGY_PROMPT_TOI_DA_KB", 120).max(1) as usize * 1024).min(PROMPT_TRAN_CUNG),
@@ -273,13 +274,19 @@ impl TaiKhoan {
         self.song() && (self.con(model) > 0 || self.nghi_den(model) <= now)
     }
 
-    /// % còn lại cho model: họ đã biết → cửa sổ THẤP nhất của họ; họ lạ → cửa sổ CAO nhất bất kỳ; chưa đọc → 100.
-    fn con(&self, model: &str) -> u32 {
-        let Some(hm) = self.han_muc.as_ref().filter(|h| !h.is_empty()) else { return 100 };
+    /// Họ đã biết lấy cửa sổ thấp nhất; xét chung lấy họ còn nhiều nhất.
+    fn con_da_do(&self, model: &str) -> Option<u32> {
+        let hm = self.han_muc.as_ref()?;
         match ho_cua(hm, model) {
-            Some(ho) => hm[ho].iter().map(|w| w.phan_tram).min().unwrap_or(100),
-            None => hm.values().flatten().map(|w| w.phan_tram).max().unwrap_or(100),
+            Some(ho) => hm[ho].iter().map(|w| w.phan_tram).min(),
+            None if model.is_empty() => hm.values().filter_map(|ds| ds.iter().map(|w| w.phan_tram).min()).max(),
+            None => None,
         }
+    }
+
+    /// Chưa biết hạn mức thì vẫn cho thử.
+    fn con(&self, model: &str) -> u32 {
+        self.con_da_do(model).unwrap_or(100)
     }
 
     /// Epoch hết nghỉ cho model (0 = không nghỉ). Cạn mà thiếu mốc → nghỉ 1 giờ từ lúc đọc.
@@ -291,7 +298,9 @@ impl TaiKhoan {
         let mac_dinh = self.han_muc_luc + 3600.0;
         match ho_cua(hm, model) {
             Some(ho) => hm[ho].iter().filter(|w| w.phan_tram == 0).map(|w| w.moc_ts.unwrap_or(mac_dinh)).fold(0.0, f64::max),
-            None => hm.values().flatten().map(|w| w.moc_ts.unwrap_or(mac_dinh)).fold(f64::INFINITY, f64::min),
+            None => hm.values().map(|ds| {
+                ds.iter().filter(|w| w.phan_tram == 0).map(|w| w.moc_ts.unwrap_or(mac_dinh)).fold(0.0, f64::max)
+            }).fold(f64::INFINITY, f64::min),
         }
     }
 
@@ -326,7 +335,7 @@ fn phan_tich_models(van_ban: &str) -> Vec<ThongTinModel> {
             let id = cot[0].trim();
             if mau_id_model(id) && thay.insert(id.to_string()) {
                 let nhan: String = cot[1].trim().chars().filter(|c| !c.is_control()).take(80).collect();
-                ds.push(ThongTinModel { id: id.to_string(), nhan: Some(nhan), kha_nang: vec!["chat".to_string()] });
+                ds.push(ThongTinModel { id: id.to_string(), nhan: Some(nhan), kha_nang: vec!["chat".to_string()], muc: vec![] });
                 if ds.len() >= 500 {
                     break;
                 }
@@ -511,6 +520,8 @@ impl AgyCli {
 struct TrangThai {
     tk: Vec<TaiKhoan>,
     tam_dung: BTreeSet<String>,
+    /// Mỗi lượt nối giữ một mã riêng tới khi nhận xong hoặc bị huỷ.
+    dang_noi: HashMap<String, Weak<()>>,
     vi_tri: usize,
     /// Theo HOME.
     models: ModelTheoTk,
@@ -548,13 +559,25 @@ impl TrangThai {
 
     /// Các tài khoản làm việc cho model, theo thứ tự thêm vào: tài khoản hỏng hay cạn thì tài khoản kế bước vào thay.
     fn lam_viec(&self, model: &str) -> Vec<usize> {
+        self.chua_thu(model, &HashSet::new())
+    }
+
+    fn chua_thu(&self, model: &str, da_thu: &HashSet<usize>) -> Vec<usize> {
         let (now, song) = (bay_gio(), self.song());
-        self.tk.iter().enumerate().filter(|(_, t)| self.duoc_dung(t) && self.models.co(&song, &t.home, model) && t.san_sang(model, now)).map(|(i, _)| i).take(LAM_VIEC).collect()
+        self.tk.iter().enumerate()
+            .filter(|(i, t)| !da_thu.contains(i) && self.duoc_dung(t) && self.models.co(&song, &t.home, model) && t.san_sang(model, now))
+            .map(|(i, _)| i).take(LAM_VIEC).collect()
     }
 
     fn cua(&self, email: &str) -> Option<usize> {
         self.tk.iter().position(|t| !t.bo && t.quan_ly && t.email.eq_ignore_ascii_case(email.trim()))
     }
+}
+
+/// `state` đã giải mã phần trăm: trang cấp quyền có thể viết lại `=` thành `%3D` mà vẫn là cùng một lượt.
+fn lay_state(url: &str) -> Option<String> {
+    let url = reqwest::Url::parse(url).ok()?;
+    url.query_pairs().find(|(k, _)| k == "state").map(|(_, v)| v.into_owned()).filter(|v| !v.is_empty())
 }
 
 /// `agy login` đang chờ địa chỉ quay về. Bỏ đi là giết tiến trình và xoá thư mục tạm của nó.
@@ -566,10 +589,12 @@ struct LuotMo {
     don: DonCon,
     home: String,
     het: Instant,
+    /// `state` của URL cấp quyền lượt này, để callback lượt cũ không xoá lượt mới.
+    state: Option<String>,
 }
 
 /// HOME vừa tạo cho một lượt nối: chưa nhận vào bể thì xoá khi rời phạm vi.
-struct HomeMoi(Option<PathBuf>);
+struct HomeMoi(Option<PathBuf>, Arc<()>);
 
 impl Drop for HomeMoi {
     fn drop(&mut self) {
@@ -602,7 +627,16 @@ struct GiuTaiKhoan<'a> {
 
 impl Drop for GiuTaiKhoan<'_> {
     fn drop(&mut self) {
-        self.ncc.khoa().tk[self.chi_so].ban = false;
+        // Lấy đường HOME dưới khoá, thả khoá rồi mới xoá thư mục.
+        let xoa = {
+            let mut tt = self.ncc.khoa();
+            let tk = &mut tt.tk[self.chi_so];
+            tk.ban = false;
+            tk.bo.then(|| tk.home.clone())
+        };
+        if let Some(home) = xoa {
+            let _ = std::fs::remove_dir_all(home);
+        }
         self.ncc.giai_phong.notify_waiters();
     }
 }
@@ -629,7 +663,7 @@ impl AgyCli {
         let tran = tokio::sync::Semaphore::new(cfg.toi_da_dong_thoi.max(1));
         Arc::new_cyclic(|w| Self {
             cfg,
-            tt: Mutex::new(TrangThai { tk, tam_dung: BTreeSet::new(), vi_tri: 0, models: ModelTheoTk::default() }),
+            tt: Mutex::new(TrangThai { tk, tam_dung: BTreeSet::new(), dang_noi: HashMap::new(), vi_tri: 0, models: ModelTheoTk::default() }),
             tran,
             giai_phong: Notify::new(),
             dang_lam_moi: AtomicBool::new(false),
@@ -738,7 +772,7 @@ impl AgyCli {
                 cho.as_mut().enable();
                 {
                     let _giu = me.doc_nen.lock().await;
-                    me.cap_nhat_han_muc("").await;
+                    me.cap_nhat_han_muc("", &HashSet::new()).await;
                 }
                 // Tài khoản đang bận (thường là đang lấy danh mục model) thì vừa rồi bị bỏ qua: đợi nó rảnh rồi đọc.
                 let con = {
@@ -753,10 +787,31 @@ impl AgyCli {
         });
     }
 
-    /// `agy login --status` (mã thoát 0 = đã đăng nhập). Người gọi đã đánh dấu tài khoản bận.
+    /// Chỉ xác nhận mất phiên khi CLI nói rõ; mã thoát lỗi riêng lẻ không đủ.
     async fn da_dang_nhap(&self, home: &str) -> Result<bool, &'static str> {
-        self.kiem_home(home)?;
-        Ok(self.chay(["login", "--status"].map(String::from).to_vec(), home, 20).await.ma_thoat == Some(0))
+        let (mut con, mut don) = self.chay_login(home, "--status")?;
+        let loi = "khong_chay_duoc_agy";
+        let mut ra = con.stdout.take().ok_or(loi)?.take(STDOUT_TRAN + 1);
+        let mut bao = con.stderr.take().ok_or(loi)?.take(STDOUT_TRAN + 1);
+        let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+        let doc = async {
+            tokio::try_join!(ra.read_to_end(&mut stdout), bao.read_to_end(&mut stderr), con.wait())
+        };
+        let (n, m, tt) = tokio::time::timeout(Duration::from_secs(20), doc).await.map_err(|_| "het_gio")?.map_err(|_| loi)?;
+        don.pgid = None;
+        if n as u64 > STDOUT_TRAN || m as u64 > STDOUT_TRAN {
+            return Err(loi);
+        }
+        let mat_phien = |b: &[u8]| {
+            // agy thật in cả câu: «Error: not signed in; run 'agy login' to sign in».
+            let s = String::from_utf8_lossy(b).to_ascii_lowercase();
+            s.contains("not signed in") || s.contains("not logged in")
+        };
+        match tt.code() {
+            Some(0) => Ok(true),
+            Some(1) if mat_phien(&stdout) || mat_phien(&stderr) => Ok(false),
+            _ => Err(loi),
+        }
     }
 
     /// Tự đăng nhập lại MỘT tài khoản, không dán mã tay: `agy login --no-browser` in URL OAuth → dịch vụ đăng nhập tự động
@@ -819,7 +874,7 @@ impl AgyCli {
             }
             let j: Value = r.json().await.map_err(|_| "dich_vu_loi")?;
             match j.get("state").and_then(Value::as_str).unwrap_or("") {
-                "success" => match j.get("callback_url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+                "success" => match j.get("callback_url").and_then(Value::as_str).filter(|u| u.starts_with(CALLBACK) && !u.chars().any(char::is_control)) {
                     Some(u) => break u.to_string(),
                     None => return Err("dich_vu_loi".into()),
                 },
@@ -833,8 +888,7 @@ impl AgyCli {
         self.xong_login(luot, &callback).await.map_err(str::to_string)
     }
 
-    /// Chạy `agy login --no-browser` trong HOME đã cho, trả tiến trình đang chờ kèm URL cấp quyền nó in ra.
-    async fn mo_login(&self, home: &str) -> Result<(LuotMo, String), &'static str> {
+    fn chay_login(&self, home: &str, co: &str) -> Result<(Child, DonCon), &'static str> {
         let thu_muc = std::env::temp_dir().join(format!("agy_login_{}_{}_{:x}", std::process::id(), DEM_THU_MUC.fetch_add(1, Ordering::SeqCst), rand::random::<u32>()));
         {
             use std::os::unix::fs::DirBuilderExt;
@@ -842,19 +896,25 @@ impl AgyCli {
         }
         let mut don = DonCon { pgid: None, thu_muc: thu_muc.clone() };
         self.kiem_home(home)?;
-        let mut con = Command::new(&self.cfg.bin)
-            .args(["login", "--no-browser"])
+        let con = Command::new(&self.cfg.bin)
+            .args(["login", co])
             .env_clear()
             .envs(self.moi_truong_con(home))
             .current_dir(&thu_muc)
-            .stdin(Stdio::piped())
+            .stdin(if co == "--status" { Stdio::null() } else { Stdio::piped() })
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(if co == "--status" { Stdio::piped() } else { Stdio::null() })
             .process_group(0)
             .kill_on_drop(true)
             .spawn()
             .map_err(|_| "khong_chay_duoc_agy")?;
         don.pgid = con.id();
+        Ok((con, don))
+    }
+
+    /// Chạy `agy login --no-browser` trong HOME đã cho, trả tiến trình đang chờ kèm URL cấp quyền nó in ra.
+    async fn mo_login(&self, home: &str) -> Result<(LuotMo, String), &'static str> {
+        let (mut con, don) = self.chay_login(home, "--no-browser")?;
         let (Some(vao), Some(ra)) = (con.stdin.take(), con.stdout.take()) else { return Err("khong_chay_duoc_agy") };
 
         // Dòng đầu tiên bắt đầu bằng https://accounts.google.com/ là URL OAuth.
@@ -876,7 +936,8 @@ impl AgyCli {
         .ok()
         .flatten()
         .ok_or("khong_thay_url")?;
-        Ok((LuotMo { con, vao, _ra: doc, don, home: home.to_string(), het: Instant::now() + HAN_MO }, auth_url))
+        let state = lay_state(&auth_url);
+        Ok((LuotMo { con, vao, _ra: doc, don, home: home.to_string(), het: Instant::now() + HAN_MO, state }, auth_url))
     }
 
     /// Đưa URL quay về cho `agy` đang chờ (không bao giờ ghi nó vào log), chờ nó thoát, rồi kiểm lại bằng `login --status`.
@@ -951,22 +1012,23 @@ impl AgyCli {
 
     /// Đọc `/usage` các tài khoản làm việc có đệm cũ và đang rảnh (không chạy hai agy cùng HOME). Đọc xong thấy cạn thì tài khoản
     /// kế bước vào, nên đọc thêm vài vòng; bể rất lớn mà cạn gần hết thì lượt gọi sau đọc tiếp.
-    async fn cap_nhat_han_muc(&self, model: &str) {
+    async fn cap_nhat_han_muc(&self, model: &str, da_thu: &HashSet<usize>) {
+        let mut da_doc = HashSet::new();
         for _ in 0..4 {
-            if !self.doc_vong(model).await {
+            if !self.doc_vong(model, da_thu, &mut da_doc).await {
                 return;
             }
         }
     }
 
-    async fn doc_vong(&self, model: &str) -> bool {
+    async fn doc_vong(&self, model: &str, da_thu: &HashSet<usize>, da_doc: &mut HashSet<usize>) -> bool {
         let can_doc: Vec<usize> = {
             let mut tt = self.khoa();
             let now = bay_gio();
             let mut v = Vec::new();
-            for i in tt.lam_viec(model) {
+            for i in tt.chua_thu(model, da_thu) {
                 let t = &mut tt.tk[i];
-                if !t.ban && t.can_doc_lai(now, self.cfg.ttl_usage_s) {
+                if !t.ban && t.can_doc_lai(now, self.cfg.ttl_usage_s) && da_doc.insert(i) {
                     t.ban = true;
                     v.push(i);
                 }
@@ -983,12 +1045,12 @@ impl AgyCli {
     }
 
     /// (chỉ số tài khoản, "") hoặc (None, "ban" | "can"). Chọn tài khoản còn nhiều nhất, xoay vòng giữa các tài khoản ngang nhau.
-    fn chon(&self, model: &str) -> Result<usize, &'static str> {
+    fn chon(&self, model: &str, da_thu: &HashSet<usize>) -> Result<usize, &'static str> {
         let mut tt = self.khoa();
         let n = tt.tk.len();
         let mut ung_vien: Vec<(u32, usize)> = Vec::new();
         let mut co_ban = false;
-        for i in tt.lam_viec(model) {
+        for i in tt.chua_thu(model, da_thu) {
             let t = &tt.tk[i];
             let pt = t.con(model);
             if pt == 0 {
@@ -1011,13 +1073,13 @@ impl AgyCli {
     }
 
     /// Chọn và ĐÁNH DẤU BẬN trong cùng một đoạn giữ khoá. Còn hạn mức mà bận hết → chờ (có hạn) tới khi một cái rảnh.
-    async fn muon(&self, model: &str) -> Result<GiuTaiKhoan<'_>, &'static str> {
+    async fn muon(&self, model: &str, da_thu: &HashSet<usize>) -> Result<GiuTaiKhoan<'_>, &'static str> {
         let han = Instant::now() + Duration::from_secs(self.cfg.cho_tai_khoan_s);
         loop {
             let cho = self.giai_phong.notified();
             tokio::pin!(cho);
             cho.as_mut().enable();
-            match self.chon(model) {
+            match self.chon(model, da_thu) {
                 Ok(i) => return Ok(GiuTaiKhoan { ncc: self, chi_so: i }),
                 Err("can") => return Err("can"),
                 Err(ly_do) => {
@@ -1092,12 +1154,13 @@ impl AgyCli {
             },
         };
         let han = TRAN_CHAT_S;
-        let mut da_thu = 0usize;
+        let mut da_thu = HashSet::new();
         let mut da_dang_nhap_lai: HashSet<usize> = HashSet::new();
+        let mut loi_truoc = None;
         let (phan_hoi, usage) = loop {
             drop(self.doc_nen.lock().await);
-            self.cap_nhat_han_muc(&model).await;
-            let giu = match self.muon(&model).await {
+            self.cap_nhat_han_muc(&model, &da_thu).await;
+            let giu = match self.muon(&model, &da_thu).await {
                 Ok(g) => g,
                 Err("ban") => {
                     self.kiem_tat_ca_tam_dung()?;
@@ -1105,11 +1168,16 @@ impl AgyCli {
                 }
                 Err(_) => {
                     self.kiem_tat_ca_tam_dung()?;
+                    if let Some(loi) = loi_truoc {
+                        return Err(loi);
+                    }
                     let giay = self.thu_lai_sau(&model);
                     return Err(loi_openai(429, format!("Không tài khoản nào còn hạn mức cho model {model:?}. Thử lại sau {giay} giây."), "rate_limit_exceeded")
                         .voi_tieu_de("Retry-After", giay.to_string()));
                 }
             };
+            // Ghi đã thử ngay khi mượn: tạm dừng bật/tắt cũng không chọn lại cùng tài khoản.
+            da_thu.insert(giu.chi_so);
             let home = self.khoa().tk[giu.chi_so].home.clone();
             if self.kiem_home(&home).is_err() {
                 continue;
@@ -1134,7 +1202,6 @@ impl AgyCli {
                 )
                 .await;
             tracing::info!(tk = giu.chi_so, model = %model, ma = ?r.ma_thoat, "agy: xong một lượt");
-            da_thu += 1;
             let loi = match phan_loai(&r, han) {
                 Ok(kq) => {
                     crate::luong_dung::bao_phuc_vu(&self.khoa().tk[giu.chi_so].email);
@@ -1156,10 +1223,12 @@ impl AgyCli {
             if self.kiem_home(&home).is_err() {
                 continue;
             }
-            let sau = self.khoa().tk[giu.chi_so].con(&model);
-            // Đổi tài khoản chỉ khi còn tài khoản chưa thử (mỗi tài khoản một lượt cho mỗi yêu cầu).
-            if truoc > 0 && sau == 0 && da_thu < self.so_song() {
+            let sau = self.khoa().tk[giu.chi_so].con_da_do(&model);
+            // Tài khoản vừa tới mốc hồi sẽ được đọc lại ở vòng kế.
+            let con_tk = || !self.khoa().chua_thu(&model, &da_thu).is_empty();
+            if truoc > 0 && sau == Some(0) && con_tk() {
                 tracing::warn!(tk = giu.chi_so, model = %model, "agy: tài khoản vừa cạn hạn mức, đổi tài khoản khác");
+                loi_truoc.get_or_insert(loi);
                 continue;
             }
             // Không phải hết hạn mức: có thể phiên đăng nhập hết hạn. `login --status` trả lời bằng mã thoát; nếu mất phiên
@@ -1169,7 +1238,15 @@ impl AgyCli {
             } else {
                 match self.da_dang_nhap(&home).await {
                     Ok(da_dang_nhap) => !da_dang_nhap,
-                    Err(_) => continue,
+                    Err("tam_dung") => continue,
+                    // Lỗi thực thi hoặc hết giờ: thử tài khoản kế thay vì trả 502 ngay.
+                    Err(_) => {
+                        if con_tk() {
+                            loi_truoc.get_or_insert(loi);
+                            continue;
+                        }
+                        return Err(loi);
+                    }
                 }
             };
             if self.kiem_home(&home).is_err() {
@@ -1182,22 +1259,278 @@ impl AgyCli {
                     if self.so_song() == 0 {
                         return Err(self.loi_can_dang_nhap());
                     }
+                    loi_truoc.get_or_insert(loi);
                     continue;
                 }
                 match self.dang_nhap_noi_bo(giu.chi_so).await {
                     Ok(()) => {
                         tracing::info!(tk = giu.chi_so, "agy: đã tự đăng nhập lại, chạy lại lượt");
-                        da_thu -= 1; // lượt chạy lại không tính vào số tài khoản đã thử
+                        da_thu.remove(&giu.chi_so); // Cho phép thử lại sau khi đăng nhập.
                         continue;
                     }
                     Err(ma) if ma == "tam_dung" => continue,
-                    Err(ma) => tracing::warn!(tk = giu.chi_so, ma = %ma, "agy: tự đăng nhập lại không thành"),
+                    Err(ma) => {
+                        tracing::warn!(tk = giu.chi_so, ma = %ma, "agy: tự đăng nhập lại không thành");
+                        if con_tk() {
+                            loi_truoc.get_or_insert(loi);
+                            continue;
+                        }
+                    }
                 }
+            } else if sau.is_none() && con_tk() {
+                loi_truoc.get_or_insert(loi);
+                continue;
             }
-            return Err(loi);
+            return Err(loi_truoc.unwrap_or(loi));
         };
         let ten_hien = format!("{tien_to}{model}");
         Ok(dung_phan_hoi(&ten_hien, &phan_hoi, &usage, stream, kem_usage))
+    }
+}
+
+#[cfg(test)]
+mod thu_doi_tai_khoan {
+    use super::*;
+    include!("../tests/chung_module/chuong_trinh_gia.rs");
+
+    #[test]
+    fn state_viet_khac_kieu_van_la_mot_luot() {
+        let a = lay_state("https://accounts.google.com/o/oauth2/auth?client_id=x&state=ab%2Bc%3D%3D");
+        assert_eq!(a.as_deref(), Some("ab+c=="));
+        assert_eq!(a, lay_state("https://antigravity.google/oauth-callback?state=ab%2Bc==&code=y#z"));
+        assert_eq!(lay_state("https://antigravity.google/oauth-callback?code=y&state="), None);
+    }
+
+    /// CLI giả: tài khoản đầu mất phiên, tài khoản kế cạn sau lượt chat, tài khoản cuối trả lời.
+    fn be(so: usize, trang_thai: &str) -> (HomeMoi, Arc<AgyCli>) {
+        let goc = std::env::temp_dir().join(format!("agy-thu-{}-{:x}", std::process::id(), rand::random::<u64>()));
+        std::fs::create_dir(&goc).expect("tạo thư mục thử");
+        let don = HomeMoi(Some(goc.clone()), Arc::new(()));
+        let bin = goc.join("agy");
+        let ma = r#"#!/bin/sh
+case "$1" in
+    models) printf 'gemini-gia\tGemini giả\n'; exit 0 ;;
+    login)
+        case "$HOME" in
+            */0) __TRANG_THAI__ ;;
+            *) exit 0 ;;
+        esac ;;
+esac
+if [ "$2" = /usage ]; then
+    case "$HOME" in
+        */0) con=90 ;;
+        */1) con=80; if [ -f "$HOME/da_chat" ]; then con=0; fi ;;
+        *) con=50 ;;
+    esac
+    printf 'Gemini Models\tWeekly\t%s%%\t2099-01-01T00:00:00Z\n' "$con"
+    exit 0
+fi
+echo 1 >> "$HOME/da_chat"
+case "$HOME" in
+    */0|*/1) exit 7 ;;
+esac
+printf '%s\n' '{"event":"result","result":{"status":"SUCCESS","response":"đã trả lời"}}'
+"#;
+        ghi_chuong_trinh(&bin, ma.replace("__TRANG_THAI__", trang_thai));
+        let tk = (0..so).map(|i| {
+            let home = goc.join(i.to_string());
+            std::fs::create_dir(&home).expect("tạo HOME");
+            TaiKhoan::moi(home.to_string_lossy().into_owned(), format!("tk-gia-{i}"), true, false)
+        }).collect();
+        let cfg = CauHinhAgy {
+            bin: bin.to_string_lossy().into_owned(),
+            homes: vec![],
+            toi_da_dong_thoi: 1,
+            han_gio_s: 20,
+            han_them_s: 5,
+            cho_tai_khoan_s: 0,
+            prompt_toi_da: 120 * 1024,
+            giu_bien: vec![],
+            ttl_models_s: 600,
+            ttl_usage_s: 60,
+            emails: vec![],
+            may_dang_nhap_url: None,
+            may_dang_nhap_khoa: None,
+            cho_phep_loopback: false,
+            han_dang_nhap_s: 10,
+            nhip_dang_nhap_ms: 50,
+            nghi_dang_nhap_s: 600,
+            kho: None,
+        };
+        (don, AgyCli::khoi_tao_voi(cfg, tk))
+    }
+
+    fn yeu_cau() -> Value {
+        json!({"model": "antigravity/gemini-gia", "messages": [{"role": "user", "content": "thử"}]})
+    }
+
+    #[tokio::test]
+    async fn test_kiem_phien_bi_giet_hoac_loi_khong_bao_chet() {
+        for trang_thai in ["kill -TERM $$", "exit 2"] {
+            let (_don, a) = be(1, trang_thai);
+            let loi = a.chat(&yeu_cau(), false).await.expect_err("lượt chat hỏng");
+            assert_eq!(loi.code.as_deref(), Some("upstream_error"));
+            assert!(a.phien_hong().is_empty());
+            assert_eq!(a.dung_duoc("tk-gia-0"), Some(true));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_kiem_phien_bao_mat_phien_tren_stderr() {
+        let (_don, a) = be(1, "echo \"Error: not signed in; run 'agy login' to sign in\" >&2; exit 1");
+        let loi = a.chat(&yeu_cau(), false).await.expect_err("mất phiên");
+        assert_eq!(loi.code.as_deref(), Some("no_account_available"));
+        assert_eq!(a.phien_hong(), ["tk-gia-0"]);
+        assert_eq!(a.dung_duoc("tk-gia-0"), Some(false));
+    }
+
+    #[tokio::test]
+    async fn test_kiem_phien_loi_mang_tren_stderr_khong_bao_chet() {
+        let (_don, a) = be(1, "echo 'network error' >&2; exit 1");
+        let loi = a.chat(&yeu_cau(), false).await.expect_err("lượt chat hỏng");
+        assert_eq!(loi.code.as_deref(), Some("upstream_error"));
+        assert!(a.phien_hong().is_empty());
+        assert_eq!(a.dung_duoc("tk-gia-0"), Some(true));
+    }
+
+    #[tokio::test]
+    async fn test_kiem_phien_ma_mot_khong_xac_nhan_mat_phien() {
+        for trang_thai in ["exit 1", "echo 'network error'; exit 1", "echo 'cannot determine whether logged out'; exit 1"] {
+            let (_don, a) = be(1, trang_thai);
+            let loi = a.chat(&yeu_cau(), false).await.expect_err("lượt chat hỏng");
+            assert_eq!(loi.code.as_deref(), Some("upstream_error"));
+            assert!(a.phien_hong().is_empty());
+            assert_eq!(a.dung_duoc("tk-gia-0"), Some(true));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_het_han_khong_can_yeu_cau_moi_van_don_login_va_home() {
+        let (don, a) = be(1, "echo 'https://accounts.google.com/thu'; exec sleep 30");
+        let duong = don.0.as_ref().expect("thư mục thử").join("0");
+        let home = HomeMoi(Some(duong.clone()), Arc::new(()));
+        let email = "tk-gia-cho".to_string();
+        a.khoa().dang_noi.insert(email.clone(), Arc::downgrade(&home.1));
+        let (mut luot, url) = a.mo_login(duong.to_str().expect("HOME")).await.expect("mở đăng nhập");
+        let pid = luot.con.id().expect("mã tiến trình");
+        let thu_muc = luot.don.thu_muc.clone();
+        let tien_trinh = PathBuf::from(format!("/proc/{pid}"));
+        assert!(tien_trinh.exists() && duong.is_dir() && thu_muc.is_dir());
+        luot.het = Instant::now() + Duration::from_millis(100);
+        assert!(a.cho_nhan_url(email.clone(), luot, home, url).expect("giữ lượt").is_some());
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while duong.exists() || thu_muc.exists() || tien_trinh.exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("hết hạn phải dọn tiến trình và cả hai thư mục");
+        assert!(!a.khoa_mo().contains_key(&email));
+    }
+
+    #[tokio::test]
+    async fn test_hen_gio_luot_cu_khong_don_luot_moi() {
+        let (don, a) = be(1, "echo 'https://accounts.google.com/thu'; exec sleep 30");
+        let goc = don.0.as_ref().expect("thư mục thử");
+        let duong = goc.join("0");
+        let email = "tk-gia-hen".to_string();
+        let mut het_cu = Instant::now();
+        for i in 0..2 {
+            let thu_muc = goc.join(format!("cho-{i}"));
+            std::fs::create_dir(&thu_muc).expect("tạo HOME");
+            let home = HomeMoi(Some(thu_muc), Arc::new(()));
+            a.khoa().dang_noi.insert(email.clone(), Arc::downgrade(&home.1));
+            let (mut luot, url) = a.mo_login(duong.to_str().expect("HOME")).await.expect("mở đăng nhập");
+            if i == 0 {
+                het_cu = Instant::now() + Duration::from_millis(200);
+                luot.het = het_cu;
+            }
+            assert!(a.cho_nhan_url(email.clone(), luot, home, url).expect("giữ lượt").is_some());
+        }
+        tokio::time::sleep_until((het_cu + Duration::from_millis(100)).into()).await;
+        assert!(!goc.join("cho-0").exists());
+        assert!(goc.join("cho-1").is_dir());
+        assert!(a.khoa_mo().contains_key(&email));
+    }
+
+    #[tokio::test]
+    async fn test_mat_phien_roi_can_han_muc_van_thu_tai_khoan_thu_ba() {
+        let (don, a) = be(3, "echo 'not signed in'; exit 1");
+        let ph = a.chat(&yeu_cau(), false).await.expect("tài khoản thứ ba trả lời");
+        let PhanHoiChat::Json(b) = ph else { panic!("cần JSON") };
+        let j: Value = serde_json::from_slice(&b).expect("JSON");
+        assert_eq!(j["choices"][0]["message"]["content"], "đã trả lời");
+        assert_eq!(a.phien_hong(), ["tk-gia-0"]);
+        for i in 0..3 {
+            let tep = don.0.as_ref().expect("thư mục thử").join(i.to_string()).join("da_chat");
+            assert_eq!(std::fs::read_to_string(tep).expect("đã chat"), "1\n");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_ho_la_thu_tiep_qua_nhom_lam_viec() {
+        let (don, a) = be(4, "exit 0");
+        let goc = don.0.as_ref().expect("thư mục thử");
+        let bin = goc.join("agy");
+        let ma = std::fs::read_to_string(&bin).expect("đọc CLI giả");
+        let ma = ma.replace("Gemini Models", "Họ khác").replace("*/0|*/1) exit 7", "*/0|*/1|*/2) exit 7");
+        ghi_chuong_trinh(&bin, ma);
+        a.chat(&yeu_cau(), false).await.expect("tài khoản thứ tư trả lời");
+        for i in 0..4 {
+            let tep = goc.join(i.to_string()).join("da_chat");
+            assert_eq!(std::fs::read_to_string(tep).expect("đã chat"), "1\n");
+        }
+        assert!(a.phien_hong().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_ho_la_het_tai_khoan_chua_thu_giu_loi_thuong_nguon() {
+        let (don, a) = be(2, "exit 0");
+        let goc = don.0.as_ref().expect("thư mục thử");
+        let bin = goc.join("agy");
+        let ma = std::fs::read_to_string(&bin).expect("đọc CLI giả");
+        ghi_chuong_trinh(&bin, ma.replace("Gemini Models", "Họ khác"));
+        let loi = a.chat(&yeu_cau(), false).await.expect_err("cả hai lượt đều hỏng");
+        assert_eq!((loi.ma, loi.code.as_deref()), (502, Some("upstream_error")));
+        for i in 0..2 {
+            let tep = goc.join(i.to_string()).join("da_chat");
+            assert_eq!(std::fs::read_to_string(tep).expect("đã chat"), "1\n");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_han_muc_hoi_giua_luot_chat() {
+        let (don, a) = be(3, "exit 0");
+        let goc = don.0.as_ref().expect("thư mục thử");
+        let bin = goc.join("agy");
+        let ma = std::fs::read_to_string(&bin).expect("đọc CLI giả");
+        let ma = ma.replace("echo 1 >>", r#"if [ "$HOME" = "${HOME%/*}/1" ]; then
+    : > "$HOME/dang_chat"
+    while [ ! -f "$HOME/tiep" ]; do sleep 0.01; done
+fi
+echo 1 >>"#);
+        ghi_chuong_trinh(&bin, ma);
+        {
+            let mut tt = a.khoa();
+            tt.tam_dung.insert("tk-gia-0".into());
+            tt.tk[2].han_muc = Some(phan_tich_usage("Gemini Models\tWeekly\t0%\t2099-01-01T00:00:00Z"));
+            tt.tk[2].han_muc_luc = bay_gio();
+        }
+        let b = a.clone();
+        let chat = tokio::spawn(async move { b.chat(&yeu_cau(), false).await });
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while !goc.join("1/dang_chat").exists() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }).await.expect("tài khoản đầu đang chat");
+        // Mốc hồi của tài khoản kế vừa qua, đệm vẫn còn 0%.
+        {
+            let mut tt = a.khoa();
+            let hm = tt.tk[2].han_muc.as_mut().expect("đệm hạn mức");
+            hm.get_mut("Gemini Models").expect("họ Gemini")[0].moc_ts = Some(bay_gio() - 1.0);
+        }
+        std::fs::write(goc.join("1/tiep"), "").expect("cho chat chạy tiếp");
+        chat.await.expect("chờ chat").expect("tài khoản vừa hồi trả lời");
+        assert_eq!(std::fs::read_to_string(goc.join("2/da_chat")).expect("đã chat"), "1\n");
+        assert_eq!(a.khoa().tk[2].con("gemini-gia"), 50);
     }
 }
 
@@ -1235,7 +1568,7 @@ impl AgyCli {
         let kho = self.cfg.kho.as_ref().ok_or("chưa có kho tài khoản")?;
         let bam: String = Sha256::digest(email.as_bytes()).iter().take(12).map(|b| format!("{b:02x}")).collect();
         let home = kho::duong_an_toan_trong_goc(&kho.data_dir, THU_MUC)?.join(format!("{bam}-{:08x}", rand::random::<u32>()));
-        let ra = HomeMoi(Some(home.clone()));
+        let ra = HomeMoi(Some(home.clone()), Arc::new(()));
         let cai_dat = home.join(".gemini/antigravity-cli");
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&cai_dat).map_err(|e| e.to_string())?;
         let noi_dung = json!({"toolPermission": "proceed-in-sandbox", "enableTerminalSandbox": true}).to_string();
@@ -1245,35 +1578,75 @@ impl AgyCli {
 
     async fn xin_url(&self, email: &str) -> Result<Option<String>, LoiApi> {
         let email = email.trim().to_lowercase();
+        let loi = |ma: &str| loi_openai(503, format!("Chưa mở được đăng nhập Antigravity ({ma})."), "cli_unavailable");
+        let home = {
+            let mut tt = self.khoa();
+            if tt.tam_dung.contains(&email) {
+                return Err(loi_openai(503, "Tài khoản Antigravity đang tạm dừng.", "account_paused"));
+            }
+            tt.dang_noi.retain(|_, ma| ma.strong_count() > 0);
+            let cua = tt.cua(&email);
+            let cho = tt.dang_noi.keys().filter(|e| *e != &email && tt.cua(e).is_none()).count();
+            let du = tt.tk.iter().filter(|t| !t.bo).count() + cho >= TOI_DA_MOI_LOAI;
+            if cua.is_some_and(|i| tt.tk[i].song()) || (cua.is_none() && du) {
+                return Ok(None);
+            }
+            let home = self.tao_home(&email).map_err(|e| loi(&e))?;
+            tt.dang_noi.insert(email.clone(), Arc::downgrade(&home.1));
+            self.khoa_mo().remove(&email);
+            home
+        };
+        let duong = home.0.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        let (luot, url) = self.mo_login(&duong).await.map_err(loi)?;
+        self.cho_nhan_url(email, luot, home, url)
+    }
+
+    fn cho_nhan_url(&self, email: String, mut luot: LuotMo, home: HomeMoi, url: String) -> Result<Option<String>, LoiApi> {
+        luot.state = lay_state(&url);
+        let het = luot.het;
+        let ma = Arc::downgrade(&home.1);
         {
+            // Giữ khoá bể tới khi chèn xong để lượt bị huỷ không đè lượt mới.
             let tt = self.khoa();
             if tt.tam_dung.contains(&email) {
                 return Err(loi_openai(503, "Tài khoản Antigravity đang tạm dừng.", "account_paused"));
             }
-            let cua = tt.cua(&email);
-            let du = tt.tk.iter().filter(|t| !t.bo).count() >= TOI_DA_MOI_LOAI;
-            if cua.is_some_and(|i| tt.tk[i].song()) || (cua.is_none() && du) {
+            if !tt.dang_noi.get(&email).is_some_and(|m| m.ptr_eq(&ma)) {
                 return Ok(None);
             }
+            self.khoa_mo().insert(email.clone(), (luot, home));
         }
-        let loi = |ma: &str| loi_openai(503, format!("Chưa mở được đăng nhập Antigravity ({ma})."), "cli_unavailable");
-        let home = self.tao_home(&email).map_err(|e| loi(&e))?;
-        let duong = home.0.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        let (luot, url) = self.mo_login(&duong).await.map_err(loi)?;
-        let tt = self.khoa();
-        if tt.tam_dung.contains(&email) {
-            return Err(loi_openai(503, "Tài khoản Antigravity đang tạm dừng.", "account_paused"));
-        }
-        let mut mo = self.khoa_mo();
-        mo.retain(|_, l| l.0.het > Instant::now());
-        mo.insert(email, (luot, home));
+        let me = self.tu_than.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep_until(het.into()).await;
+            if let Some(me) = me.upgrade() {
+                let mut mo = me.khoa_mo();
+                if mo.get(&email).is_some_and(|(_, h)| ma.ptr_eq(&Arc::downgrade(&h.1))) {
+                    mo.remove(&email);
+                }
+            }
+        });
         Ok(Some(url))
     }
 
     async fn nhan_url(&self, email: &str, url: &str) -> Result<(), String> {
         let email = email.trim().to_lowercase();
-        let (luot, mut home) = self.khoa_mo().remove(&email).filter(|l| l.0.het > Instant::now()).ok_or("lượt cấp quyền đã hết hạn")?;
-        if !url.starts_with(CALLBACK) || url.bytes().any(|b| b.is_ascii_control()) {
+        let (luot, mut home) = {
+            let tt = self.khoa();
+            let mut mo = self.khoa_mo();
+            // Callback của lượt cũ (state khác, hoặc thiếu state khi lượt chờ có state) bị từ chối
+            // ngay trong cùng khoá, không lấy lượt đang chờ ra khỏi danh sách.
+            if let Some((l, _)) = mo.get(&email)
+                && let Some(cho) = &l.state
+                && lay_state(url).as_ref() != Some(cho)
+            {
+                return Err("lượt cấp quyền đã hết hạn".into());
+            }
+            mo.remove(&email).filter(|(l, h)| {
+                l.het > Instant::now() && tt.dang_noi.get(&email).is_some_and(|ma| ma.ptr_eq(&Arc::downgrade(&h.1)))
+            }).ok_or("lượt cấp quyền đã hết hạn")?
+        };
+        if !url.starts_with(CALLBACK) || url.chars().any(char::is_control) {
             return Err("trang cấp quyền trả về địa chỉ lạ".into());
         }
         self.xong_login(luot, url).await.map_err(|ma| match ma {
@@ -1285,19 +1658,28 @@ impl AgyCli {
         if tt.tam_dung.contains(&email) {
             return Err("tài khoản đang tạm dừng".into());
         }
-        let moi = home.0.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-        // Nối lại thì giữ đúng chỗ cũ trong hàng. Chỉ tài khoản đã hỏng phiên mới nối lại được nên HOME cũ không còn ai dùng.
-        let cu = tt.cua(&email);
-        let tk = TaiKhoan::moi(moi, email, true, false);
-        match cu {
-            Some(i) => {
-                let bo = std::mem::replace(&mut tt.tk[i], tk);
-                tt.tk[i].ban = bo.ban;
-                let _ = std::fs::remove_dir_all(bo.home);
-            }
-            None => tt.tk.push(tk),
+        if !tt.dang_noi.get(&email).is_some_and(|ma| ma.ptr_eq(&Arc::downgrade(&home.1))) {
+            return Err("lượt cấp quyền đã hết hạn".into());
         }
-        self.luu(&tt)?;
+        let moi = home.0.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        // Giữ khoá tới khi ghi xong; ghi hỏng thì trả nguyên tài khoản cũ.
+        let cu = tt.cua(&email);
+        let mut tk = TaiKhoan::moi(moi, email, true, false);
+        if let Some(i) = cu {
+            tk.ban = tt.tk[i].ban;
+            let bo = std::mem::replace(&mut tt.tk[i], tk);
+            if let Err(loi) = self.luu(&tt) {
+                tt.tk[i] = bo;
+                return Err(loi);
+            }
+            let _ = std::fs::remove_dir_all(bo.home);
+        } else {
+            tt.tk.push(tk);
+            if let Err(loi) = self.luu(&tt) {
+                tt.tk.pop();
+                return Err(loi);
+            }
+        }
         home.0 = None;
         drop(tt);
         self.lam_moi_models_nen();
@@ -1422,14 +1804,28 @@ impl LienKetTaiKhoan for AgyCli {
         }))
     }
 
-    fn go(&self, email: &str) {
-        self.khoa_mo().remove(&email.trim().to_lowercase());
+    fn go(&self, email: &str) -> Result<(), String> {
+        let email = email.trim().to_lowercase();
         let mut tt = self.khoa();
-        if let Some(i) = tt.cua(email) {
-            tt.tk[i].bo = true;
-            let _ = std::fs::remove_dir_all(&tt.tk[i].home);
-            let _ = self.luu(&tt);
-        }
+        tt.dang_noi.remove(&email);
+        self.khoa_mo().remove(&email);
+        // Lần gỡ trước hỏng giữa chừng thì tài khoản đã thôi dùng nhưng còn trên đĩa: xoá lại phải làm nốt.
+        let da_bo = |t: &TaiKhoan| t.quan_ly && t.email.eq_ignore_ascii_case(&email);
+        let Some(i) = tt.cua(&email).or_else(|| tt.tk.iter().rposition(da_bo)) else { return Ok(()) };
+        tt.tk[i].bo = true;
+        // Lưu danh sách và xoá phiên độc lập: một việc hỏng vẫn làm việc kia, vẫn thôi dùng trong bộ nhớ.
+        let luu = self.luu(&tt).map_err(|_| "không lưu được danh sách khi gỡ tài khoản".to_string());
+        let xoa = if tt.tk[i].ban {
+            Ok(())
+        } else {
+            match std::fs::remove_dir_all(&tt.tk[i].home) {
+                Ok(()) => Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(_) => Err("không xoá được phiên của tài khoản đã gỡ".to_string()),
+            }
+        };
+        luu?;
+        xoa
     }
 
     fn mo_dang_nhap<'a>(&'a self, email: &'a str) -> BoxFutureMo<'a> {

@@ -257,11 +257,16 @@ impl Ruot {
 
     async fn dang_nhap(&self, p: &mut Phien) -> Result<(), Loi> {
         p.cookie.clear();
-        p.dang_nhap_luc = Some(Instant::now());
         let la = "Trang này không giống trang quản trị ZTE E2633: kiểm lại địa chỉ.";
-        let (_, trang) = self.goi(p, "/", None).await?;
+        let (ma_http, trang) = self.goi(p, "/", None).await?;
+        if !(200..300).contains(&ma_http) {
+            return Err(Loi { chu: format!("Bộ phát báo lỗi HTTP {ma_http} khi đăng nhập."), tu_choi: false });
+        }
         let so = ma_phien(&trang).ok_or(la)?;
-        let (_, ma) = self.goi(p, DUONG_MA, None).await?;
+        let (ma_http, ma) = self.goi(p, DUONG_MA, None).await?;
+        if !(200..300).contains(&ma_http) {
+            return Err(Loi { chu: format!("Bộ phát báo lỗi HTTP {ma_http} khi đăng nhập."), tu_choi: false });
+        }
         let ma = bo_the(&ma);
         if ma.is_empty() {
             return Err(la.into());
@@ -275,7 +280,11 @@ impl Ruot {
             .append_pair("Frm_Logintoken", "")
             .append_pair("captchaCode", "")
             .append_pair("_sessionTOKEN", so);
-        let (_, tra) = self.goi(p, "/", Some(form.query().unwrap_or("").into())).await?;
+        p.dang_nhap_luc = Some(Instant::now());
+        let (ma_http, tra) = self.goi(p, "/", Some(form.query().unwrap_or("").into())).await?;
+        if ma_http >= 500 {
+            return Err(Loi { chu: format!("Bộ phát báo lỗi HTTP {ma_http} khi đăng nhập."), tu_choi: false });
+        }
         let khoa = serde_json::from_str::<Value>(&tra).is_ok_and(|v| match &v["bi_khoa"] {
             Value::Bool(b) => *b,
             Value::Number(n) => n.as_f64() != Some(0.0),
@@ -500,6 +509,9 @@ mod tests {
                 let cd = *g.che_do.lock().expect("khoá");
                 if m == Method::POST {
                     *g.dang_nhap.lock().expect("khoá") += 1;
+                    if cd == "loi_dang_nhap" {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
                     if cd == "tu_choi" {
                         return "sai".into_response();
                     }
@@ -508,7 +520,10 @@ mod tests {
                     return ([("set-cookie", format!("zte_sess=p{so}; path=/; HttpOnly"))], "").into_response();
                 }
                 match u.path() {
+                    "/" if cd == "loi_mo_trang" => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+                    "/" if cd == "loi_trang_co_so" => (StatusCode::SERVICE_UNAVAILABLE, "addParameter(\"_sessionTOKEN\", \"77\")").into_response(),
                     "/" => "addParameter(\"_sessionTOKEN\", \"77\")".into_response(),
+                    DUONG_MA if cd == "loi_lay_ma" => (StatusCode::SERVICE_UNAVAILABLE, "<html>Chưa sẵn sàng</html>").into_response(),
                     "/getpage.lua" if cd == "500" => StatusCode::BAD_GATEWAY.into_response(),
                     "/getpage.lua" if cd == "la" => "{}".into_response(),
                     "/getpage.lua" => {
@@ -584,6 +599,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn mo_trang_dau_hong_khong_chan_luot_sau() {
+        let (g, r) = gia().await;
+        *g.che_do.lock().expect("khoá") = "loi_mo_trang";
+        r.doc(false).await.expect_err("trang đầu hỏng");
+        assert_eq!(*g.dang_nhap.lock().expect("khoá"), 0);
+        *g.che_do.lock().expect("khoá") = "";
+        r.chung.phien.lock().await.thu_luc = None;
+        r.doc(false).await.expect("bộ phát đã sẵn sàng");
+        assert_eq!(*g.dang_nhap.lock().expect("khoá"), 1);
+        assert_eq!(r.con_han(|_, m| m.len()), Ok(1));
+    }
+
+    #[tokio::test]
+    async fn trang_khoi_tao_503_co_chu_khong_gui_dang_nhap_va_khong_chan_luot_sau() {
+        for cd in ["loi_trang_co_so", "loi_lay_ma"] {
+            let (g, r) = gia().await;
+            *g.che_do.lock().expect("khoá") = cd;
+            let e = r.doc(false).await.expect_err("trang khởi tạo hỏng");
+            assert!(e.contains("HTTP 503") && !e.contains("từ chối"), "{cd}: {e}");
+            assert_eq!(*g.dang_nhap.lock().expect("khoá"), 0, "{cd}");
+            {
+                let mut p = r.chung.phien.lock().await;
+                assert!(p.dang_nhap_luc.is_none() && p.nghi_den.is_none(), "{cd}");
+                p.thu_luc = None;
+            }
+            *g.che_do.lock().expect("khoá") = "";
+            r.doc(false).await.expect("bộ phát đã phục hồi");
+            assert_eq!(*g.dang_nhap.lock().expect("khoá"), 1, "{cd}");
+            assert_eq!(r.con_han(|_, m| m.len()), Ok(1), "{cd}");
+        }
+    }
+
+    #[tokio::test]
     async fn bi_tu_choi_thi_nghi_dai_va_so_cu_co_han() {
         let (g, r) = gia().await;
         let so_dn = || *g.dang_nhap.lock().expect("khoá");
@@ -607,5 +655,23 @@ mod tests {
         d.loi = Some("hỏng".into());
         drop(d);
         assert_eq!(r.con_han(|_, m| m.len()), Err("hỏng".into()), "quá 5 phút thì không trả danh sách cũ");
+    }
+
+    #[tokio::test]
+    async fn dang_nhap_503_khong_bi_nghi_nhu_sai_mat_khau() {
+        let (g, r) = gia().await;
+        *g.che_do.lock().expect("khoá") = "loi_dang_nhap";
+        let e = r.doc(false).await.expect_err("lỗi máy chủ");
+        assert!(e.contains("HTTP 503") && !e.contains("từ chối"), "{e}");
+        {
+            let mut p = r.chung.phien.lock().await;
+            assert!(p.nghi_den.is_none());
+            p.thu_luc = None;
+            p.dang_nhap_luc = Instant::now().checked_sub(r.giua_hai_dang_nhap);
+        }
+        *g.che_do.lock().expect("khoá") = "";
+        r.doc(false).await.expect("đủ khoảng cách đăng nhập thường");
+        assert_eq!(*g.dang_nhap.lock().expect("khoá"), 2);
+        assert_eq!(r.con_han(|_, m| m.len()), Ok(1));
     }
 }

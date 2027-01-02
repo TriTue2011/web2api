@@ -34,6 +34,8 @@ pub(super) struct Tho {
     pub url: Url,
     /// HTML hoặc XML, tức còn thẻ.
     pub co_the: bool,
+    /// XML/XHTML: thẻ viết `<x/>` là tự đóng thật, khác HTML thường.
+    pub xml: bool,
     pub chu: String,
 }
 
@@ -108,7 +110,7 @@ async fn tai_het(url: &str, cho_phep_loopback: bool) -> Result<Tho, String> {
             than.extend_from_slice(&khuc);
         }
         let chu = giai_bang_ma(&than, &kieu).ok_or("Địa chỉ này là một tệp, không phải trang có chữ để đọc.")?;
-        return Ok(Tho { url: u, co_the, chu });
+        return Ok(Tho { url: u, co_the, xml: loai.ends_with("xml"), chu });
     }
     Err("Trang chuyển hướng quá nhiều lần.".into())
 }
@@ -123,7 +125,7 @@ pub(super) async fn doc(url: &str, cho_phep_loopback: bool) -> Result<Trang, Str
 async fn rut_chu(t: Tho, han: tokio::time::Instant) -> Result<Trang, String> {
     // Trang vài MB mất cả trăm mili giây: không giữ luồng của máy chủ.
     let mut viec = tokio::task::spawn_blocking(move || {
-        let (tieu_de, chu) = if t.co_the { chu_chinh(&t.chu) } else { (String::new(), t.chu) };
+        let (tieu_de, chu) = if t.co_the { chu_chinh_dang(&t.chu, t.xml) } else { (String::new(), t.chu) };
         let chu = sach_chu(&chu);
         if chu.is_empty() {
             return Err("Mở được trang nhưng không có chữ để đọc: có thể trang toàn ảnh hoặc cần chạy JavaScript.".into());
@@ -341,12 +343,19 @@ const KHOI: &[&str] = &[
 /// Thẻ được phép bỏ thẻ đóng: gặp thẻ cùng tên kế tiếp là thẻ trước tự đóng.
 const TU_KET: &[&str] = &["p", "dt", "dd", "tr", "td", "th", "option"];
 
-/// Tiêu đề và chữ chính: thân bài (`<article>` dài nhất) khi nó là phần đáng kể của trang, rồi `<main>`, rồi cả trang.
+/// Tiêu đề và chữ chính của HTML thường: thân bài (`<article>` dài nhất) khi nó là phần đáng kể của trang, rồi `<main>`, rồi cả trang.
 pub(super) fn chu_chinh(h: &str) -> (String, String) {
+    chu_chinh_dang(h, false)
+}
+
+/// Như [`chu_chinh`], thêm cờ XML/XHTML để tôn trọng thẻ tự đóng `<x/>`.
+fn chu_chinh_dang(h: &str, xml: bool) -> (String, String) {
     let (mut tieu_de, mut ca, mut khung, mut bai) = (String::new(), Gom::default(), Gom::default(), Gom::default());
     let mut bai_dai = Gom::default();
     // Tên thẻ đang mở, và nó có làm phần bên trong bị bỏ không.
     let mut mo: Vec<(String, bool)> = Vec::new();
+    // Không quét lại ngăn thẻ khi gặp cùng thẻ đóng thừa mà chưa mở thêm thẻ.
+    let mut dong_thua: Option<String> = None;
     let (mut bo, mut trong_bai, mut trong_khung, mut giu_dong) = (0usize, 0usize, 0usize, 0usize);
     let mut i = 0;
     while i < h.len() {
@@ -396,7 +405,8 @@ pub(super) fn chu_chinh(h: &str) -> (String, String) {
         i = t.het;
         let ten = t.ten.as_str();
         if !t.dong && THO.contains(&ten) {
-            if t.tu_dong && ten == "title" {
+            // XHTML: `<script src="app.js"/>` tự đóng thật, không nuốt phần thân phía sau.
+            if t.tu_dong && (xml || ten == "title") {
                 continue;
             }
             let het = tim_dong(h, i, ten).unwrap_or(h.len());
@@ -416,7 +426,14 @@ pub(super) fn chu_chinh(h: &str) -> (String, String) {
             }
         }
         let dong_tu = if t.dong {
-            mo.iter().rposition(|m| m.0 == ten)
+            if dong_thua.as_deref() == Some(ten) {
+                continue;
+            }
+            let Some(k) = mo.iter().rposition(|m| m.0 == ten) else {
+                dong_thua = Some(t.ten);
+                continue;
+            };
+            Some(k)
         } else if ten == "li" {
             // Đóng mục trước cùng danh sách, kể cả khi còn thẻ chữ bên trong.
             mo.iter().rposition(|m| matches!(m.0.as_str(), "li" | "ul" | "ol" | "menu"))
@@ -447,12 +464,13 @@ pub(super) fn chu_chinh(h: &str) -> (String, String) {
                 }
             }
         }
-        if !t.dong && !RONG.contains(&ten) && !(ten == "svg" && t.tu_dong) && mo.len() < LONG_TOI_DA {
+        if !t.dong && !RONG.contains(&ten) && !(t.tu_dong && (xml || ten == "svg")) && mo.len() < LONG_TOI_DA {
             let la_bo = t.an || BO.contains(&ten) || (ten == "header" && trong_bai + trong_khung == 0);
             bo += usize::from(la_bo);
             trong_khung += usize::from(ten == "main");
             trong_bai += usize::from(ten == "article");
             giu_dong += usize::from(ten == "pre");
+            dong_thua = None;
             mo.push((t.ten, la_bo));
         }
     }
@@ -492,7 +510,7 @@ mod tests {
                 let _ = cho.recv_timeout(Duration::from_secs(5));
             });
             san_sang.await.expect("luồng đã bận");
-            let t = Tho { url: Url::parse("https://a.example/").expect("địa chỉ"), co_the: true, chu: "<p>Chữ thật</p>".into() };
+            let t = Tho { url: Url::parse("https://a.example/").expect("địa chỉ"), co_the: true, xml: false, chu: "<p>Chữ thật</p>".into() };
             let han = tokio::time::Instant::now() + Duration::from_millis(50);
             let kq = tokio::time::timeout(Duration::from_secs(2), rut_chu(t, han)).await;
             drop(tha);
@@ -577,6 +595,30 @@ mod tests {
         let (ten, chu) = chu_chinh("<?xml version=\"1.0\"?><tin><title/><noi_dung>Chữ thật</noi_dung></tin>");
         assert!(ten.is_empty());
         assert_eq!(chu.trim(), "Chữ thật");
+    }
+
+    #[test]
+    fn xhtml_the_tho_tu_dong_khong_nuot_than_bai() {
+        let h = "<html><head><script src=\"app.js\"/><style src=\"x.css\"/></head><body><div hidden=\"true\"/><p>Chữ thật của bài viết</p></body></html>";
+        assert_eq!(chu_chinh_dang(h, true).1.trim(), "Chữ thật của bài viết");
+        // HTML thường thì `<script/>` vẫn là thẻ script mở, phần sau là mã cho tới `</script>`.
+        assert!(chu_chinh("<script src=\"app.js\"/><p>Chữ thật</p>").1.trim().is_empty());
+    }
+
+    #[tokio::test]
+    async fn doc_xhtml_co_the_tho_tu_dong() {
+        let nghe = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await.expect("mở cổng");
+        let url = format!("http://{}/", nghe.local_addr().expect("cổng"));
+        let app = axum::Router::new().fallback(|| async {
+            (
+                [(axum::http::header::CONTENT_TYPE, "application/xhtml+xml; charset=utf-8")],
+                r#"<html><head><script src="app.js"/><style/></head><body><p>Chữ thật của bài viết</p></body></html>"#,
+            )
+        });
+        let may = tokio::spawn(async move { axum::serve(nghe, app).await });
+        let trang = doc(&url, true).await.expect("đọc XHTML");
+        may.abort();
+        assert_eq!(trang.chu, "Chữ thật của bài viết");
     }
 
     #[test]

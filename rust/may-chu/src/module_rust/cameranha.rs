@@ -9,9 +9,9 @@
 //! - lưu cấu hình thì gọi thật: dịch vụ phụ phải nhận khoá và mọi camera, go2rtc phải có đúng tên luồng;
 //! - đăng ký bảng camera trước mỗi lượt gọi: dịch vụ phụ khởi động lại là quên bảng, bản Python khi đó hỏng tới lúc lưu lại.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use reqwest::Method;
@@ -29,6 +29,8 @@ const CANH_BAO_GIU: usize = 20;
 const TRAN_ANH: usize = 8 * 1024 * 1024;
 /// Dịch vụ phụ nhận tối đa 2 MB âm thanh.
 const TRAN_AM_THANH_B64: usize = 2_800_000;
+/// Phiên bộ đàm không dùng quá chừng này thì được dọn.
+const HAN_PHIEN: Duration = Duration::from_secs(600);
 /// Mô hình nhìn ảnh không cần hơn, ảnh to chỉ tốn token.
 const RONG_CHO_AI: &str = "768";
 
@@ -58,6 +60,8 @@ struct CameraNha {
     phat_toi_da: u64,
     co_webhook: bool,
     canh_bao: Mutex<VecDeque<CanhBao>>,
+    /// Mã phiên bộ đàm → (slug camera đã mở, lần dùng cuối).
+    phien: Mutex<HashMap<String, (String, Instant)>>,
 }
 
 /// Tên camera thành mã: bỏ dấu, chữ thường, số và «-».
@@ -141,6 +145,7 @@ pub(super) fn dung(bc: &BoiCanh<'_>) -> Result<Arc<dyn ModuleRust>, String> {
         phat_toi_da: bc.so("phat_toi_da_giay", 10, 1..=30)?,
         co_webhook: !bc.chu("ma_webhook").is_empty(),
         canh_bao: Mutex::default(),
+        phien: Mutex::default(),
     }))
 }
 
@@ -237,11 +242,27 @@ impl CameraNha {
             "bo_dam_dong" => ("/bo_dam/dong", json!({"phien": chu("phien")?})),
             _ => return Err("Loa camera không có hành động đó.".into()),
         };
+        // Dịch vụ phụ không biết phiên của camera nào, nên chặn ở đây.
+        if let Some(p) = than["phien"].as_str() {
+            let mut bang = self.phien.lock().unwrap_or_else(PoisonError::into_inner);
+            match bang.get_mut(p).filter(|m| m.0 == cam.slug) {
+                Some(m) => m.1 = Instant::now(),
+                None => return Err("Phiên bộ đàm không thuộc camera này hoặc đã hết hạn.".into()),
+            }
+        }
         // Phiên bộ đàm đang mở không cần tra bảng camera nữa.
         if than.get("cam_id").is_some() {
             self.dang_ky(dv).await?;
         }
-        dv.lenh(duong, &than, cach_goi_noi_bo(Duration::from_secs(40), 64 * 1024)).await
+        let v = dv.lenh(duong, &than, cach_goi_noi_bo(Duration::from_secs(40), 64 * 1024)).await?;
+        let mut bang = self.phien.lock().unwrap_or_else(PoisonError::into_inner);
+        if hanh_dong == "bo_dam_mo" && let Some(p) = v["phien"].as_str() {
+            bang.retain(|_, m| m.1.elapsed() < HAN_PHIEN);
+            bang.insert(p.to_string(), (cam.slug.clone(), Instant::now()));
+        } else if hanh_dong == "bo_dam_dong" && let Some(p) = than["phien"].as_str() {
+            bang.remove(p);
+        }
+        Ok(v)
     }
 
     /// Frigate đặt tên camera riêng: khớp theo tên hiển thị hoặc tên luồng.
@@ -280,6 +301,10 @@ impl ModuleRust for CameraNha {
                 let luong = cam.goi_go2rtc(goc, "/api/streams", &[]).await?.json();
                 if luong.get(cam.chu("src")).is_none() {
                     return Err(format!("Camera «{}»: go2rtc không có luồng tên «{}».", cam.ten, sach(cam.chu("src"), 60)));
+                }
+                let phu = cam.chu("src_ai");
+                if self.cho_anh && !phu.is_empty() && !phu.contains("://") && luong.get(phu).is_none() {
+                    return Err(format!("Camera «{}»: go2rtc không có luồng phụ cho AI tên «{}».", cam.ten, sach(phu, 60)));
                 }
             }
             Ok(Map::new())

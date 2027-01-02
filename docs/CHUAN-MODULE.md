@@ -81,6 +81,8 @@ Mỗi thực thể do module trả về phải có cấu trúc từ điển:
   - `"ghi"`: Thao tác thông thường (bật, tắt, đổi trạng thái công tắc/đèn).
   - `"nguy_hiem"`: Thao tác có tính chất rủi ro cao (mở khoá cửa, khởi động lại hệ thống mạng, xoá dữ liệu).
   - **Nguyên tắc ĐÓNG KHI LỖI**: Nếu module không khai `rui_ro_mac_dinh` hoặc khai mức lạ/không hợp lệ, lõi tự động coi là `"nguy_hiem"` (yêu cầu phê duyệt khi khách gọi). Module muốn hạ mức rủi ro phải chủ động khai báo tường minh `"doc"` hoặc `"ghi"`.
+  - **`dung_ngay: true`** (tuỳ chọn): đồ thường ngày hoặc công cụ chỉ tra cứu, tính toán, không bắt quản trị xác nhận từng mục. Đừng khai cho mục chạm dữ liệu riêng (trí nhớ, chi tiêu, ai ở nhà) hay thiết bị không rõ tải. Lõi bỏ qua với mục `nguy_hiem` và mục của bên thứ ba.
+  - **`lo_dien`** (tuỳ chọn, chỉ bản Rust): `false` để trợ lý không đếm, không liệt kê mục này cùng các mục cùng loại; bỏ trống thì lõi theo mặc định từng loại. Quản trị đặt lại được, và không phải phân quyền.
 - **Tính năng (`tinh_nang`) và Lược đồ tham số**:
   - Mỗi phần tử có thể là chuỗi tên hành động (vd `"bat"`) hoặc đối tượng khai báo chi tiết kèm lược đồ tham số:
     ```json
@@ -441,6 +443,16 @@ tin = {
 - Thứ bậc vai trò: `quan_tri` (3) > `nguoi_dung` (2) > `chi_xem` (1). Mã vai lạ có thứ bậc 0 (như `la`).
 - **Người lạ (`la`)**: Không được thực thi lệnh, không nhận phản hồi (tránh kẻ lạ dò bot). Lõi tự động ghi nhận vào sổ «người lạ gần đây» (trần 200 người) và gửi 1 tin cảnh báo duy nhất tới đích báo của sổ thiết bị.
 - Quyền chỉ được cấp qua API quản trị (`/api/kenh-vao/nguoi`). Không có lệnh chat nào có quyền thay đổi vai trò.
+
+### 12.2b. Mục của module thuộc tab quyền nào (`quyen_tab`)
+Người được chủ nhà cấp quyền theo từng tab. Module khai trong `manifest.json` để mục của mình đi theo đúng tab:
+```json
+"quyen_tab": {"loai:light": "nha.theo_phong", "cung_may:nguoi": null, "*": "nha.theo_phong"}
+```
+- Khai một chuỗi là mọi mục vào một tab. Khai đối tượng thì tra lần lượt: mã mục, `cung_may:<giá trị>`, `loai:<loại>`, `*`. Giá trị `null` là chỉ quản trị.
+- Đã khai mà mục không khớp khoá nào, hay mã tab lạ, thì mục đó đóng với mọi người trừ quản trị.
+- Không khai gì: module có ô quyền riêng `module.<id>`, mặc định tắt, tự hiện ở `GET /api/quyen/bang`. Không phải sửa lõi hay web.
+- `cung_may` là trường tuỳ chọn của một mục: `nguoi` khi nằm chung máy với điện thoại của ai đó, `camera` khi nằm chung máy với camera. Chưa biết chắc thì khai `nguoi`.
 
 ### 12.3. Khai báo hỏi vòng (`hoi_vong`) trong manifest
 Module cần kéo tin định kỳ (ví dụ Telegram khi không có HTTPS công khai) khai trong `manifest.json`:

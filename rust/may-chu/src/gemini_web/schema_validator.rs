@@ -21,7 +21,8 @@ fn khop_kieu_don(du_lieu: &Value, kieu: &str) -> bool {
         "string" => du_lieu.is_string(),
         "number" => du_lieu.is_number(),
         "integer" => {
-            matches!(du_lieu, Value::Number(n) if n.as_i64().is_some() || n.as_u64().is_some())
+            matches!(du_lieu, Value::Number(n) if n.as_i64().is_some() || n.as_u64().is_some()
+                || n.as_f64().is_some_and(|v| v.is_finite() && v.fract() == 0.0))
         }
         "boolean" => du_lieu.is_boolean(),
         "object" => du_lieu.is_object(),
@@ -32,6 +33,13 @@ fn khop_kieu_don(du_lieu: &Value, kieu: &str) -> bool {
 }
 
 fn kiem_tra_de_quy(du_lieu: &Value, schema: &Value, do_sau: usize) -> Result<(), String> {
+    if let Value::Bool(cho_phep) = schema {
+        return if *cho_phep {
+            Ok(())
+        } else {
+            Err("schema false không cho phép giá trị nào".to_string())
+        };
+    }
     if do_sau > TOI_DA_DO_SAU_SCHEMA {
         return Err(format!(
             "JSON Schema vượt quá độ sâu tối đa cho phép ({TOI_DA_DO_SAU_SCHEMA})"
@@ -140,7 +148,7 @@ fn kiem_tra_de_quy(du_lieu: &Value, schema: &Value, do_sau: usize) -> Result<(),
 
         for (k, v) in data_obj {
             if let Some(sub_schema) = properties.and_then(|p| p.get(k)) {
-                if sub_schema.is_object() {
+                if sub_schema.is_object() || sub_schema.is_boolean() {
                     kiem_tra_de_quy(v, sub_schema, do_sau + 1_usize)
                         .map_err(|msg| format!("trường '{k}': {msg}"))?;
                 }
@@ -162,7 +170,7 @@ fn kiem_tra_de_quy(du_lieu: &Value, schema: &Value, do_sau: usize) -> Result<(),
     // 6. Kiểm tra kiểu mảng (array)
     if let Value::Array(arr) = du_lieu
         && let Some(items_schema) = obj.get("items")
-        && items_schema.is_object()
+        && (items_schema.is_object() || items_schema.is_boolean())
     {
         for (i, item) in arr.iter().enumerate() {
             kiem_tra_de_quy(item, items_schema, do_sau + 1_usize)
@@ -186,26 +194,20 @@ pub fn kiem_tra_json_schema(du_lieu: &Value, schema: &Value) -> Result<(), Strin
 /// Hỗ trợ theo thứ tự ưu tiên:
 /// 1. Chuỗi JSON thuần trực tiếp.
 /// 2. Khối mã markdown ```` ```json ... ``` ```` hoặc ```` ``` ... ``` ````.
-/// 3. Đoạn văn bản từ `{` đầu tiên tới `}` cuối cùng.
-/// 4. Đoạn văn bản từ `[` đầu tiên tới `]` cuối cùng.
-pub fn trich_xuat_json(text: &str) -> Result<Value, String> {
+/// 3. Đối tượng hoặc mảng JSON ngoài cùng theo thứ tự xuất hiện.
+fn ung_vien_json(
+    text: &str,
+    phu_hop: impl Fn(&Value) -> bool,
+    uu_tien_nhan_du_lieu: bool,
+) -> Option<Value> {
     let s = text.trim();
-    if s.is_empty() {
-        return Err("văn bản rỗng".to_string());
-    }
-
-    // 1. Thử phân tích trực tiếp
     if let Ok(val) = serde_json::from_str::<Value>(s) {
-        return Ok(val);
+        return Some(val);
     }
-
-    // 2. Bóc tách từ hàng rào markdown ```json ... ``` hoặc ``` ... ```
     let mut vi_tri = 0_usize;
     while let Some(rel_open) = s[vi_tri..].find("```") {
         let sau_mo = vi_tri + rel_open + 3_usize;
-        let Some(rel_close) = s[sau_mo..].find("```") else {
-            break;
-        };
+        let Some(rel_close) = s[sau_mo..].find("```") else { break };
         let ben_trong = &s[sau_mo..sau_mo + rel_close];
         let ung_vien = if let Some(nl) = ben_trong.find('\n') {
             ben_trong[nl + 1_usize..].trim()
@@ -218,28 +220,114 @@ pub fn trich_xuat_json(text: &str) -> Result<Value, String> {
             }
         };
         if let Ok(val) = serde_json::from_str::<Value>(ung_vien) {
-            return Ok(val);
+            return Some(val);
         }
         vi_tri = sau_mo + rel_close + 3_usize;
     }
-
-    // 3. Tìm vùng bắt đầu bằng { và kết thúc bằng }
-    if let (Some(dau_obj), Some(cuoi_obj)) = (s.find('{'), s.rfind('}'))
-        && cuoi_obj > dau_obj
-        && let Ok(val) = serde_json::from_str::<Value>(&s[dau_obj..=cuoi_obj])
-    {
-        return Ok(val);
+    // Chỉ xét ứng viên đầu tiên của mỗi kiểu ngoài cùng.
+    let mut dau_tien: Option<Value> = None;
+    let mut khac_kieu = None;
+    let mut con = s;
+    while let Some(vi_tri) = con.find(['{', '[']) {
+        let mut ngan = Vec::new();
+        let mut trong_chuoi = false;
+        let mut thoat = false;
+        let mut cuoi_khoi = None;
+        for (i, c) in con[vi_tri..].char_indices() {
+            if trong_chuoi {
+                if thoat {
+                    thoat = false;
+                } else if c == '\\' {
+                    thoat = true;
+                } else if c == '"' {
+                    trong_chuoi = false;
+                }
+                continue;
+            }
+            match c {
+                '"' => trong_chuoi = true,
+                '{' | '[' => ngan.push(c),
+                '}' | ']' => {
+                    let mo = if c == '}' { '{' } else { '[' };
+                    if ngan.last() == Some(&mo) {
+                        ngan.pop();
+                        if ngan.is_empty() {
+                            cuoi_khoi = Some(vi_tri + i + c.len_utf8());
+                            break;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        // Khối bị cụt: không quét lại hậu tố hay lấy mảnh con, trừ khi
+        // ngoặc lẻ nằm trong văn xuôi và JSON có nhãn đứng sau nó.
+        let Some(cuoi) = cuoi_khoi else {
+            let sau = &con[vi_tri + 1..];
+            let nhan_sau = ["Kết quả:", "Result:", "Dữ liệu:"]
+                .iter()
+                .filter_map(|nhan| {
+                    sau.find(nhan)
+                        .filter(|p| sau[..*p].chars().last().is_none_or(char::is_whitespace))
+                        .map(|p| p + nhan.len())
+                })
+                .min();
+            let Some(nhan_sau) = nhan_sau else { break };
+            con = &sau[nhan_sau..];
+            continue;
+        };
+        if let Ok(val) = serde_json::from_str::<Value>(&con[vi_tri..cuoi]) {
+            let nhan = con[..vi_tri].trim_end();
+            if nhan.ends_with("Kết quả:") || nhan.ends_with("Result:") {
+                return Some(val);
+            }
+            if nhan.ends_with("Dữ liệu:") {
+                // Nhãn «Dữ liệu:» chỉ ưu tiên khi chọn theo schema: trích
+                // thường giữ ứng viên ngoài cùng đầu tiên đã thấy, còn chọn
+                // theo schema lấy đúng giá trị sau nhãn để sai schema thì
+                // báo lỗi thay vì thay bằng số tham chiếu ở nguồn.
+                if uu_tien_nhan_du_lieu || dau_tien.is_none() {
+                    return Some(val);
+                }
+                return dau_tien;
+            }
+            if let Some(dau) = &dau_tien {
+                if khac_kieu.is_none() && dau.is_array() != val.is_array() {
+                    khac_kieu = Some(val);
+                }
+            } else {
+                dau_tien = Some(val);
+            }
+        }
+        con = &con[cuoi..];
     }
-
-    // 4. Tìm vùng bắt đầu bằng [ và kết thúc bằng ]
-    if let (Some(dau_arr), Some(cuoi_arr)) = (s.find('['), s.rfind(']'))
-        && cuoi_arr > dau_arr
-        && let Ok(val) = serde_json::from_str::<Value>(&s[dau_arr..=cuoi_arr])
+    let dau = dau_tien?;
+    if let Some(khac) = khac_kieu
+        && !phu_hop(&dau)
+        && phu_hop(&khac)
     {
-        return Ok(val);
+        return Some(khac);
     }
+    Some(dau)
+}
 
-    Err("không tìm thấy JSON hợp lệ trong phản hồi".to_string())
+pub fn trich_xuat_json(text: &str) -> Result<Value, String> {
+    if text.trim().is_empty() {
+        return Err("văn bản rỗng".to_string());
+    }
+    ung_vien_json(text, |_| true, false)
+        .ok_or_else(|| "không tìm thấy JSON hợp lệ trong phản hồi".to_string())
+}
+
+/// Không thay kết quả sai schema bằng một giá trị khác cùng kiểu.
+pub fn trich_xuat_json_theo(
+    text: &str,
+    dieu_kien: impl Fn(&Value) -> Result<(), String>,
+) -> Result<Value, String> {
+    let gia_tri = ung_vien_json(text, |v| dieu_kien(v).is_ok(), true)
+        .ok_or_else(|| "không tìm thấy JSON hợp lệ trong phản hồi".to_string())?;
+    dieu_kien(&gia_tri)?;
+    Ok(gia_tri)
 }
 
 #[cfg(test)]
@@ -301,6 +389,14 @@ mod tests {
     }
 
     #[test]
+    fn integer_nhan_so_thuc_khong_co_phan_le() {
+        let schema = json!({"type": "integer"});
+        assert!(kiem_tra_json_schema(&json!(2.0), &schema).is_ok());
+        assert!(kiem_tra_json_schema(&json!(-2.0), &schema).is_ok());
+        assert!(kiem_tra_json_schema(&json!(2.1), &schema).is_err());
+    }
+
+    #[test]
     fn thieu_required_va_additional_properties_false() {
         let schema = json!({
             "type": "object",
@@ -324,6 +420,23 @@ mod tests {
         });
         assert!(kiem_tra_json_schema(&json!({ "a": "ok", "b": 12 }), &schema_phu).is_ok());
         assert!(kiem_tra_json_schema(&json!({ "a": "ok", "b": "sai" }), &schema_phu).is_err());
+    }
+
+    #[test]
+    fn schema_boolean_o_goc_truong_va_phan_tu() {
+        let schema = json!({
+            "type": "object",
+            "properties": {"ghi_de": false, "giu": true},
+            "additionalProperties": false
+        });
+        assert!(kiem_tra_json_schema(&json!({"ghi_de": true}), &schema).is_err());
+        assert!(kiem_tra_json_schema(&json!({"giu": null}), &schema).is_ok());
+        assert!(kiem_tra_json_schema(&json!({}), &schema).is_ok());
+        assert!(kiem_tra_json_schema(&json!([1]), &json!({"items": false})).is_err());
+        assert!(kiem_tra_json_schema(&json!([]), &json!({"items": false})).is_ok());
+        assert!(kiem_tra_json_schema(&json!([1]), &json!({"items": true})).is_ok());
+        assert!(kiem_tra_json_schema(&json!(null), &json!(false)).is_err());
+        assert!(kiem_tra_json_schema(&json!(null), &json!(true)).is_ok());
     }
 
     #[test]
@@ -365,6 +478,24 @@ mod tests {
     }
 
     #[test]
+    fn schema_boolean_o_tang_cuoi_khong_tinh_them_do_sau() {
+        for cho_phep in [true, false] {
+            let mut schema = json!({"properties": {"x": cho_phep}});
+            let mut du_lieu = json!({"x": 1});
+            for _ in 0..TOI_DA_DO_SAU_SCHEMA {
+                schema = json!({"items": schema});
+                du_lieu = json!([du_lieu]);
+            }
+            let kq = kiem_tra_json_schema(&du_lieu, &schema);
+            if cho_phep {
+                assert!(kq.is_ok());
+            } else {
+                assert!(kq.expect_err("schema false phải từ chối").contains("schema false"));
+            }
+        }
+    }
+
+    #[test]
     fn trich_xuat_json_tu_nhieu_dinh_dang() {
         assert!(trich_xuat_json("   \n  ").is_err());
         assert_eq!(trich_xuat_json(r#"{"a": 1}"#).expect("JSON thuần"), json!({"a": 1}));
@@ -395,5 +526,124 @@ mod tests {
 
         assert!(trich_xuat_json("```Tiếng```").is_err());
         assert!(trich_xuat_json("Không có JSON ở đây đâu").is_err());
+    }
+
+    #[test]
+    fn trich_xuat_json_uu_tien_mang_trong_khoi_ma_truoc_nguon() {
+        let chu = "Kết quả:\n```json\n[1]\n```\nNguồn: [2, 3]";
+        let schema = json!({"type": "array", "items": {"type": "integer"}});
+        let kq = trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &schema))
+            .expect("mảng số nguyên trong khối mã");
+        assert_eq!(kq, json!([1]));
+    }
+
+    #[test]
+    fn khoi_ma_sai_schema_khong_lay_so_nguon_thay_the() {
+        let chu = "```json\n{\"ma\":1}\n```\nNguồn: [1]";
+        let schema = json!({"type": "array", "items": {"type": "integer"}});
+        let kq = trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &schema));
+        assert_eq!(kq, kiem_tra_json_schema(&json!({"ma": 1}), &schema).map(|_| json!(null)));
+    }
+
+    #[test]
+    fn mang_mot_so_khong_bi_day_xuong_sau_nguon() {
+        let schema = json!({"type": "array", "items": {"type": "integer"}});
+        for chu in ["Kết quả: [1]. Nguồn: [2, 3].", "Dữ liệu: [1]. Nguồn: [2, 3]."] {
+            let kq = trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &schema))
+                .expect("mảng kết quả");
+            assert_eq!(kq, json!([1]));
+        }
+    }
+
+    #[test]
+    fn nhan_du_lieu_khong_lay_so_tham_chieu_thay_the() {
+        // Đối tượng sau nhãn «Dữ liệu:» là kết quả thật: sai schema mảng
+        // thì báo lỗi, không lấy số tham chiếu ở nguồn thay thế.
+        let chu = r#"Dữ liệu: {"ok":true}. Nguồn: [1]"#;
+        let schema = json!({"type": "array", "items": {"type": "integer"}});
+        assert!(trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &schema)).is_err());
+        assert_eq!(trich_xuat_json(chu).expect("đối tượng"), json!({"ok": true}));
+    }
+
+    #[test]
+    fn trich_xuat_json_phan_biet_lua_chon_va_ket_qua() {
+        let chu = r#"Các lựa chọn: ["đỏ","xanh"]. Kết quả: {"mau":"đỏ"}"#;
+        assert_eq!(trich_xuat_json(chu).expect("kết quả"), json!({"mau": "đỏ"}));
+        assert!(trich_xuat_json_theo(chu, |v| {
+            kiem_tra_json_schema(v, &json!({"type": "array"}))
+        }).is_err());
+    }
+
+    #[test]
+    fn trich_xuat_json_giu_lop_ngoai_cung() {
+        let mang = trich_xuat_json(r#"Kết quả: [{"ma":"gia"}] xong."#).expect("mảng");
+        assert_eq!(mang, json!([{"ma":"gia"}]));
+        assert!(kiem_tra_json_schema(&mang, &json!({"type":"array"})).is_ok());
+        let doi_tuong = trich_xuat_json(r#"Kết quả: {"ds":[1,2]} xong."#).expect("đối tượng");
+        assert_eq!(doi_tuong, json!({"ds":[1,2]}));
+    }
+
+    #[test]
+    fn chon_dung_kieu_ngoai_cung_khong_thay_ket_qua_sai_schema() {
+        let chu = r#"Tham khảo [1]. Dữ liệu: {"ok":true}"#;
+        let schema = json!({"type":"object","required":["ok"]});
+        let kiem = |v: &Value| kiem_tra_json_schema(v, &schema);
+        assert_eq!(trich_xuat_json(chu).expect("giá trị đầu"), json!([1]));
+        assert_eq!(trich_xuat_json_theo(chu, kiem).expect("đối tượng"), json!({"ok":true}));
+        assert!(trich_xuat_json_theo(r#"Dữ liệu: [{"ok":true}]"#, kiem).is_err());
+        assert!(trich_xuat_json_theo(r#"Tham khảo [1]. Dữ liệu: {} rồi {"ok":true}"#, kiem).is_err());
+        let chu = r#"Ví dụ {"ma":1}. Dữ liệu: [{"ok":true}]"#;
+        let mang = trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &json!({"type":"array"})))
+            .expect("mảng ngoài cùng");
+        assert_eq!(mang, json!([{"ok":true}]));
+    }
+
+    #[test]
+    fn trich_xuat_json_khong_lay_manh_con_khi_khoi_ngoai_hong() {
+        // Thừa dấu phẩy ở lớp ngoài: không được lấy đối tượng con.
+        assert!(trich_xuat_json(r#"{"danh_sach":[{"ten":"An"},],"tong":1}"#).is_err());
+        // JSON ngoài bị cắt cụt: cũng không lấy mảnh con.
+        assert!(trich_xuat_json(r#"{"danh_sach":[{"ten":"An"}"#).is_err());
+        assert!(trich_xuat_json(r#"[{"ten":"An"}"#).is_err());
+        // Ngoặc lẻ trong văn xuôi đứng trước JSON thật vẫn lấy được.
+        assert_eq!(
+            trich_xuat_json(r#"{tên} Kết quả: {"ok":true}"#).expect("JSON thật"),
+            json!({"ok": true})
+        );
+    }
+
+    #[test]
+    fn ngoac_le_trong_van_xuoi_khong_nuot_json_co_nhan() {
+        let chu = r#"Danh sách [chưa đóng. Kết quả: {"ok":true}"#;
+        assert_eq!(trich_xuat_json(chu).expect("đối tượng"), json!({"ok": true}));
+        let schema = json!({"type": "object", "required": ["ok"]});
+        assert_eq!(
+            trich_xuat_json_theo(chu, |v| kiem_tra_json_schema(v, &schema)).expect("đối tượng"),
+            json!({"ok": true})
+        );
+    }
+
+    #[test]
+    fn nhieu_ngoac_mo_cach_nhau_khong_lay_manh_con() {
+        let chu = format!("Kết quả: {}[1]", "[ ".repeat(4096));
+        assert!(trich_xuat_json(&chu).is_err());
+    }
+
+    #[test]
+    fn trich_xuat_json_bo_qua_so_tham_chieu_truoc_ket_qua() {
+        let chu = r#"Tham khảo [1]. Kết quả: {"ok":true}"#;
+        assert_eq!(trich_xuat_json(chu).expect("đối tượng"), json!({"ok": true}));
+        let chu = r#"Tham khảo [1], [2]. Kết quả: [{"ma":"gia"}]"#;
+        assert_eq!(trich_xuat_json(chu).expect("mảng ngoài cùng"), json!([{"ma":"gia"}]));
+        assert_eq!(trich_xuat_json("Kết quả: [1].").expect("mảng một số"), json!([1]));
+    }
+
+    #[test]
+    fn trich_xuat_json_bo_qua_so_tham_chieu_truoc_result() {
+        let chu = r#"Tham khảo [1]. Result: {"ok":true}"#;
+        assert_eq!(trich_xuat_json(chu).expect("kết quả"), json!({"ok": true}));
+        assert!(trich_xuat_json_theo(chu, |v| {
+            kiem_tra_json_schema(v, &json!({"type": "array"}))
+        }).is_err());
     }
 }

@@ -11,7 +11,9 @@ import json
 import pytest
 from fastapi.testclient import TestClient
 
+import dich_vu
 import playlists
+import streaming
 from conftest import tieu_de_xac_thuc
 from ho_tro_chung import VIDEO_ID_GIA, dat_giai_lai_stream, duong_dan_luong
 
@@ -195,6 +197,29 @@ def test_session_outputs_ok_va_sai(client):
     assert r.status_code == 400
 
 
+def test_them_loa_giu_moc_vi_tri(client, monkeypatch):
+    c, token, _, app = client
+    h = tieu_de_xac_thuc(token)
+    loa = ["media_player.loa_mot"]
+    tao = c.post("/api/integration/session",
+                 json={"source": "youtube", "target": VIDEO_ID_GIA,
+                       "output_entity_ids": loa}, headers=h).json()
+    sid = tao["session"]["session_id"]
+    with monkeypatch.context() as m:
+        m.setattr(app.state.core.playback_session, "_timestamp",
+                  lambda: "2000-01-01T00:00:00+00:00")
+        truoc = app.state.core.tua(sid, 42)
+    loa.append("media_player.loa_hai")
+    r = c.post("/api/integration/session/outputs",
+               json={"session_id": sid, "output_entity_ids": loa}, headers=h)
+    assert r.status_code == 200
+    sau = r.json()["session"]
+    assert sau["output_entity_ids"] == loa
+    assert sau["updated_at"] == truoc["updated_at"] == "2000-01-01T00:00:00+00:00"
+    assert sau["position"] == truoc["position"] == 42
+    assert sau["revision"] > truoc["revision"]
+
+
 # ---------------------------------------------------------------- playlists
 
 def _bai_gia():
@@ -229,6 +254,80 @@ def test_playlists_tao_them_xoa(client):
                  json={"action": "delete", "id": pl["id"]}, headers=h)
     assert xoa.status_code == 200
     assert c.get("/api/integration/playlists", headers=h).json()["playlists"] == []
+
+
+def test_playlists_remove_move_expected_ba_tinh_huong(client):
+    # A4/B2, quyết 30/12: có expected thì đối chiếu chặt (hai người cùng
+    # xem [A, B, C], người thứ nhất xoá A, người thứ hai gửi index=1 dự
+    # kiến xoá B — vị trí đó nay là C nên phải từ chối, không xoá nhầm C);
+    # thiếu expected (lệnh cũ chỉ gửi vị trí) thì chạy theo vị trí như
+    # trước; expected có mà sai kiểu thì từ chối.
+    c, token, _, _ = client
+    h = tieu_de_xac_thuc(token)
+    ids = ["AAAAAAAAAAA", "BBBBBBBBBBB", "CCCCCCCCCCC"]
+    bai = [{**_bai_gia(), "id": ma,
+            "url": f"https://www.youtube.com/watch?v={ma}"} for ma in ids]
+    tao = c.post("/api/integration/playlists",
+                 json={"action": "create", "name": "Ba bai", "items": bai},
+                 headers=h)
+    assert tao.status_code == 200
+    pid = tao.json()["playlist"]["id"]
+
+    def lenh(than):
+        return c.post("/api/integration/playlists",
+                      json={"id": pid, **than}, headers=h)
+
+    def con_lai():
+        danh_sach = c.get("/api/integration/playlists", headers=h).json()
+        return [it["id"] for it in danh_sach["playlists"][0]["items"]]
+
+    # Sai kiểu: expected là chuỗi, hoặc id trong expected không phải chuỗi.
+    sai_kieu = lenh({"action": "remove", "index": 1, "expected": ids[1]})
+    assert sai_kieu.status_code == 400
+    assert sai_kieu.json()["error"] == "playlist_changed"
+    assert con_lai() == ids
+
+    sai_kieu_move = lenh({"action": "move", "index": 1, "to": 0,
+                          "expected": {"source": "youtube", "id": 123}})
+    assert sai_kieu_move.status_code == 400
+    assert sai_kieu_move.json()["error"] == "playlist_changed"
+    assert con_lai() == ids
+
+    # Có expected đúng bài thì chạy; lệch bài (danh sách đã đổi) thì từ chối.
+    xoa_a = lenh({"action": "remove", "index": 0,
+                  "expected": {"source": "youtube", "id": ids[0]}})
+    assert xoa_a.status_code == 200
+    assert con_lai() == ids[1:]
+
+    cu = lenh({"action": "remove", "index": 1,
+               "expected": {"source": "youtube", "id": ids[1]}})
+    assert cu.status_code == 400
+    assert cu.json()["error"] == "playlist_changed"
+    assert con_lai() == ids[1:]
+
+    chuyen_cu = lenh({"action": "move", "index": 1, "to": 0,
+                      "expected": {"source": "youtube", "id": ids[1]}})
+    assert chuyen_cu.status_code == 400
+    assert chuyen_cu.json()["error"] == "playlist_changed"
+    assert con_lai() == ids[1:]
+
+    chuyen = lenh({"action": "move", "index": 0, "to": 1,
+                   "expected": {"source": "youtube", "id": ids[1]}})
+    assert chuyen.status_code == 200
+    assert con_lai() == [ids[2], ids[1]]
+
+    # Thiếu expected (không khoá, hoặc None như lệnh cũ) chạy theo vị trí.
+    chuyen_thieu = lenh({"action": "move", "index": 0, "to": 1})
+    assert chuyen_thieu.status_code == 200
+    assert con_lai() == ids[1:]
+
+    xoa_none = lenh({"action": "remove", "index": 1, "expected": None})
+    assert xoa_none.status_code == 200
+    assert con_lai() == [ids[1]]
+
+    xoa_thieu = lenh({"action": "remove", "index": 0})
+    assert xoa_thieu.status_code == 200
+    assert con_lai() == []
 
 
 def test_playlists_than_qua_400000_bi_chan(client):
@@ -279,6 +378,72 @@ def test_stream_post_ok(client, monkeypatch, may_chu_gia):
     assert "/api/stream/" in body["stream_url"]
     assert body["expires_in"] == 3600
     assert body["media_content_type"] == "audio/mp4"
+
+
+@pytest.mark.parametrize("thong_tin,ca_si", [
+    ({"artist": "Nhóm giả", "channel": "Kênh giả"}, "Nhóm giả"),
+    ({"channel": "Kênh giả - Topic", "uploader": "Nguồn giả"}, "Kênh giả"),
+    ({"uploader": "Nguồn giả - Topic"}, "Nguồn giả"),
+    ({}, None),
+])
+def test_luong_youtube_thong_tin_bai(thong_tin, ca_si):
+    info = {
+        "requested_downloads": [{"url": "https://gia.googlevideo.com/am-thanh", "ext": "m4a"}],
+        "title": "Bài giả",
+        "thumbnail": "https://anh.example/bia.jpg",
+        "duration": 185.5,
+        **thong_tin,
+    }
+    luong = streaming.resolve_youtube_audio(VIDEO_ID_GIA, extractor=lambda url, timeout: info)
+    assert luong["title"] == info["title"]
+    assert luong["thumbnail"] == info["thumbnail"]
+    assert luong["duration"] == 185.5
+    if ca_si is None:
+        assert "artist" not in luong
+    else:
+        assert luong["artist"] == ca_si
+
+
+def test_luong_youtube_bo_khoa_thieu():
+    info = {"url": "https://gia.googlevideo.com/am-thanh", "ext": "m4a",
+            "title": "", "artist": "", "thumbnail": "", "duration": 0}
+    luong = streaming.resolve_youtube_audio(VIDEO_ID_GIA, extractor=lambda url, timeout: info)
+    for khoa in ("title", "artist", "thumbnail", "duration"):
+        assert khoa not in luong
+
+
+def test_stream_post_tra_thong_tin_bai_youtube(client, monkeypatch):
+    c, token, _, _ = client
+    info = {"url": "https://gia.googlevideo.com/am-thanh", "ext": "m4a",
+            "title": "Bài giả", "channel": "Kênh giả - Topic",
+            "thumbnail": "https://anh.example/bia.jpg", "duration": 185.5}
+    monkeypatch.setattr(dich_vu, "resolve_youtube_audio",
+                        lambda ma: streaming.resolve_youtube_audio(
+                            ma, extractor=lambda url, timeout: info))
+    r = c.post("/api/integration/stream",
+               json={"source": "youtube", "target": VIDEO_ID_GIA},
+               headers=tieu_de_xac_thuc(token))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["title"] == "Bài giả"
+    assert body["artist"] == "Kênh giả"
+    assert body["thumbnail"] == info["thumbnail"]
+    assert body["duration"] == 185.5
+
+
+def test_stream_post_bo_khoa_thieu_youtube(client, monkeypatch):
+    c, token, _, _ = client
+    info = {"url": "https://gia.googlevideo.com/am-thanh", "ext": "m4a"}
+    monkeypatch.setattr(dich_vu, "resolve_youtube_audio",
+                        lambda ma: streaming.resolve_youtube_audio(
+                            ma, extractor=lambda url, timeout: info))
+    r = c.post("/api/integration/stream",
+               json={"source": "youtube", "target": VIDEO_ID_GIA},
+               headers=tieu_de_xac_thuc(token))
+    assert r.status_code == 200
+    body = r.json()
+    for khoa in ("title", "artist", "thumbnail", "duration"):
+        assert khoa not in body
 
 
 @pytest.mark.parametrize("than,ma_loi", [
